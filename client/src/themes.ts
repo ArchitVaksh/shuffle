@@ -7,10 +7,10 @@ export interface TableTheme {
 }
 
 export const TABLE_THEMES: TableTheme[] = [
-  { id: 'baize', name: 'Heritage Baize', swatch: '#153d2e' },
-  { id: 'velvet', name: 'Midnight Velvet', swatch: '#162136' },
-  { id: 'burgundy', name: 'Burgundy Parlor', swatch: '#421620' },
-  { id: 'espresso', name: 'Espresso Club', swatch: '#2a1f19' },
+  { id: 'baize', name: 'Casino Emerald', swatch: '#174A35' },
+  { id: 'velvet', name: 'Midnight Salon', swatch: '#162338' },
+  { id: 'burgundy', name: 'Monte Carlo Red', swatch: '#471822' },
+  { id: 'espresso', name: 'Walnut Club', swatch: '#35251C' },
 ]
 
 const THEME_KEY = 'shuffle_table_theme'

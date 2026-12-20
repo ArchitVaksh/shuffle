@@ -23,6 +23,7 @@ import {
   CheckIcon,
   CopyIcon,
   LeaveIcon,
+  SmileIcon,
   VolumeOffIcon,
   VolumeOnIcon,
 } from './Icons.tsx'
@@ -58,6 +59,7 @@ export function GameTable({
   onSendChat,
 }: GameTableProps) {
   const [chatOpen, setChatOpen] = useState(false)
+  const [reactOpen, setReactOpen] = useState(false)
   const [chatText, setChatText] = useState('')
   const [copied, setCopied] = useState(false)
   const [muted, setMuted] = useState(() => isSoundMuted())
@@ -316,9 +318,18 @@ export function GameTable({
           </button>
           <button
             type="button"
+            className={`icon-btn ${reactOpen ? 'icon-btn--active' : ''}`}
+            onClick={() => setReactOpen((prev) => !prev)}
+            title="Quick reaction"
+            aria-label="Quick reaction"
+          >
+            <SmileIcon />
+          </button>
+          <button
+            type="button"
             className="icon-btn chat-toggle"
             onClick={toggleChat}
-            title="Chat & reactions"
+            title="Chat"
             aria-label="Toggle chat"
           >
             <ChatIcon />
@@ -363,7 +374,11 @@ export function GameTable({
                 key={pos}
                 className={`seat seat--${pos} ${isTurn ? 'seat--active' : ''} ${isWinner ? 'seat--winner' : ''}`}
               >
-                {emote && <div className="emote-bubble">{emote}</div>}
+                {emote && (
+                  <div className={`emote-bubble emote-bubble--${pos}`} key={`${pos}-${emote}`}>
+                    <span>{emote}</span>
+                  </div>
+                )}
                 <div className="player-badge">
                   <span className={`team-swatch team-swatch--${team === 0 ? 'a' : 'b'}`} />
                   <span className="player-badge__name">
@@ -467,10 +482,15 @@ export function GameTable({
             className={`seat seat--south ${isMyTurn ? 'seat--active' : ''} ${handWinnerSeat === baseSeat ? 'seat--winner' : ''}`}
           >
             <div className="south-header">
-              {recentEmotes.get(baseSeat) && (
-                <div className="emote-bubble emote-bubble--south">{recentEmotes.get(baseSeat)}</div>
-              )}
               <div className="player-badge player-badge--south">
+                {recentEmotes.get(baseSeat) && (
+                  <div
+                    className="emote-bubble emote-bubble--south"
+                    key={`south-${recentEmotes.get(baseSeat)}`}
+                  >
+                    <span>{recentEmotes.get(baseSeat)}</span>
+                  </div>
+                )}
                 <span className={`team-swatch team-swatch--${myTeam === 0 ? 'a' : 'b'}`} />
                 <span className="player-badge__name">
                   {state.players[baseSeat]?.name ?? 'You'}
@@ -530,7 +550,26 @@ export function GameTable({
           </div>
         </div>
 
-        {/* Chat + Quick Reactions Drawer */}
+        {/* Compact Reaction Popover */}
+        {reactOpen && (
+          <div className="react-popover" role="menu" aria-label="Quick reactions">
+            {QUICK_EMOTES.map((emote) => (
+              <button
+                key={emote}
+                type="button"
+                className="emote-btn"
+                onClick={() => {
+                  onSendChat(emote, 'emote')
+                  setReactOpen(false)
+                }}
+              >
+                {emote}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Chat Drawer */}
         {chatOpen && (
           <aside className="chat-drawer" aria-label="Chat and reactions">
             <div className="chat-drawer__header">
