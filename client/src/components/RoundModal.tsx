@@ -3,88 +3,92 @@ import type { ClientGameState } from '@shared/index.js'
 
 interface RoundModalProps {
   state: ClientGameState
-  onNextRound: () => void
+  onNextGame: () => void
   onRematch: () => void
   onLeave: () => void
 }
 
-export function RoundModal({ state, onNextRound, onRematch, onLeave }: RoundModalProps) {
-  const summary = state.roundSummary
+export function RoundModal({ state, onNextGame, onRematch, onLeave }: RoundModalProps) {
+  const summary = state.gameSummary
   if (!summary) return null
 
   const isMatchEnd = state.phase === 'match_end'
   const myTeam = state.mySeat !== null ? getTeam(state.mySeat) : 0
-  const winningTeam = isMatchEnd ? (state.matchWinnerTeam ?? summary.winnerTeam) : summary.winnerTeam
-  const didWin = winningTeam === myTeam
+  const winningTeam = isMatchEnd ? state.matchWinnerTeam : summary.winnerTeam
+  const didWin = winningTeam !== null && winningTeam === myTeam
   const trumpColor = SUIT_COLORS[summary.trumpSuit]
 
-  const teamLabel = (team: 0 | 1) => {
-    const names = [state.players[team]?.name ?? '?', state.players[team + 2]?.name ?? '?']
-    return `Team ${team === 0 ? 'A' : 'B'} (${names.join(' & ')})`
-  }
+  const teamMembers = (team: 0 | 1) =>
+    [state.players[team]?.name ?? '—', state.players[team + 2]?.name ?? '—'].join(' & ')
+
+  const title = isMatchEnd
+    ? state.matchTied
+      ? 'Series Tied'
+      : didWin
+        ? 'You Win'
+        : `Team ${winningTeam === 0 ? 'A' : 'B'} Wins`
+    : summary.winnerTeam === myTeam
+      ? 'Game Won'
+      : `Team ${summary.winnerTeam === 0 ? 'A' : 'B'} Won`
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div className={`result-modal ${didWin ? 'result-modal--win' : 'result-modal--loss'}`}>
+      <div className={`result-modal ${didWin ? 'result-modal--win' : ''}`}>
         <div className="result-badge">
           {isMatchEnd
-            ? didWin
-              ? 'Victory!'
-              : 'Match Complete'
+            ? `${state.totalGames} Game${state.totalGames === 1 ? '' : 's'} Completed`
             : summary.isFullSweep
-              ? 'COURT! Full Sweep'
-              : `Round ${summary.roundNumber} Complete`}
+              ? `Court · Game ${summary.gameNumber}`
+              : `Game ${summary.gameNumber} of ${state.totalGames}`}
         </div>
 
-        <h2 className="result-title">
-          {winningTeam === myTeam ? 'Your team wins!' : `Team ${winningTeam === 0 ? 'A' : 'B'} wins!`}
-        </h2>
+        <h2 className="result-title">{title}</h2>
 
-        <p className="result-subtitle">{teamLabel(winningTeam)}</p>
+        <p className="result-subtitle">
+          {!isMatchEnd
+            ? summary.winnerTeam === myTeam
+              ? 'Your team picks trump next game.'
+              : `Team ${summary.winnerTeam === 0 ? 'A' : 'B'} (${teamMembers(summary.winnerTeam)}) picks trump next game.`
+            : winningTeam !== null
+              ? teamMembers(winningTeam)
+              : 'Equal games won'}
+        </p>
 
-        <div className="result-stats">
-          <div className="result-stat">
-            <span className="stat-label">Tricks Won</span>
-            <span className="stat-value">
-              {summary.tricksWon[0]} – {summary.tricksWon[1]}
-            </span>
-            <span className="stat-sub">Team A vs Team B</span>
-          </div>
-          <div className="result-stat">
-            <span className="stat-label">Trump</span>
-            <span className={`stat-value suit-text--${trumpColor}`}>
-              {SUIT_SYMBOLS[summary.trumpSuit]} {SUIT_NAMES[summary.trumpSuit]}
-            </span>
-            <span className="stat-sub">
-              Called by {state.players[summary.trumpCaller]?.name ?? 'Player'}
-            </span>
-          </div>
-          <div className="result-stat">
-            <span className="stat-label">Match Score</span>
-            <span className="stat-value">
-              {state.scores[0]} – {state.scores[1]}
-            </span>
-            <span className="stat-sub">First to {state.targetRounds}</span>
-          </div>
+        <div className="result-rosters">
+          {([0, 1] as const).map((team) => (
+            <div key={team} className={`result-roster ${team === winningTeam ? 'result-roster--win' : ''}`}>
+              <div className="result-roster__top">
+                <span className={`team-swatch team-swatch--${team === 0 ? 'a' : 'b'}`} />
+                <strong>Team {team === 0 ? 'A' : 'B'}</strong>
+              </div>
+              <div className="result-roster__names">{teamMembers(team)}</div>
+              <div className="result-roster__nums">
+                <span><strong>{summary.handsWon[team]}</strong> hands</span>
+                <span className="dot">·</span>
+                <span><strong>{state.gamesWon[team]}</strong> games</span>
+              </div>
+            </div>
+          ))}
         </div>
 
-        {summary.isFullSweep && (
-          <div className="court-callout">
-            13–0 Grand Court! Awarded <strong>+2 match points</strong>.
-          </div>
-        )}
+        <div className="result-trump-line">
+          <span>Trump</span>
+          <strong className={`card-ink--${trumpColor}`}>
+            {SUIT_SYMBOLS[summary.trumpSuit]} {SUIT_NAMES[summary.trumpSuit]}
+          </strong>
+        </div>
 
         <div className="result-actions">
           <button type="button" className="btn btn--ghost" onClick={onLeave}>
-            Leave Table
+            Leave
           </button>
           {isMatchEnd ? (
-            <button type="button" className="btn btn--gold" onClick={onRematch}>
-              Play Rematch
+            <button type="button" className="btn btn--primary" onClick={onRematch}>
+              Play Again
             </button>
           ) : (
-            <button type="button" className="btn btn--gold" onClick={onNextRound}>
-              Deal Next Round
+            <button type="button" className="btn btn--primary" onClick={onNextGame}>
+              Next Game
             </button>
           )}
         </div>

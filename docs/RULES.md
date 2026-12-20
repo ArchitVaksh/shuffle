@@ -1,29 +1,31 @@
 # Court Piece (Rang) Rules
 
-Court Piece is a classic 4-player, 2v2 partnership trick-taking game played with a standard 52-card deck.
+Court Piece is a 4-player, 2v2 partnership card game played with a standard 52-card deck.
 
-## Teams & Seating
+## Teams
 - **Team A**: Seats 1 & 3 (opposite each other)
 - **Team B**: Seats 2 & 4 (opposite each other)
-- Card rank order: `2 < 3 < 4 < 5 < 6 < 7 < 8 < 9 < 10 < J < Q < K < A`.
+- Rank order: `2 < 3 < 4 < 5 < 6 < 7 < 8 < 9 < 10 < J < Q < K < A`.
 
-## Deal & Trump Selection (Rang / Hukum)
-1. Each player is first dealt **5 cards**, starting with the player to the dealer's left (**Trump Caller**).
-2. The Trump Caller inspects their 5 cards and selects the **trump suit** (`♠`, `♥`, `♦`, or `♣`).
-3. The remaining deck is dealt so all 4 players hold **13 cards**.
+## Dealing & Trump (5 → 4 → 4)
+1. On the first game, one player is **randomly chosen** to pick the trump suit.
+2. All 4 players are shuffled and dealt **5 cards**.
+3. The chosen player looks at their 5 cards and picks the **trump suit** (`♠`, `♥`, `♦`, or `♣`).
+4. Each player is then dealt **4 cards**, followed by another **4 cards** (`5 + 4 + 4 = 13` cards each).
 
-## Play
-- The Trump Caller leads the first trick.
+## Playing Hands
+- The trump chooser leads the first hand.
 - Players **must follow the led suit** if they hold any card of that suit.
-- If void in the led suit, a player may play any card, including a trump card.
-- Trick winner: highest **trump** played if any; otherwise the highest card of the **led suit**.
-- The winner of a trick leads the next trick.
+- If void in the led suit, a player may play any card (including trump).
+- Highest **trump** wins the hand; if no trump is played, highest card of the **led suit** wins.
+- The winner of a hand leads the next hand.
 
 ## Modes
-- **Single Sir (Classic)**: Every trick is immediately awarded to the winning team.
-- **Double Sir**: Won tricks go into a center pile. A team sweeps the entire pile when they win **two consecutive tricks** (or win the 13th/final trick).
+- **Single Sir**: Each won hand immediately counts as +1 for the winning team.
+- **Double Sir**: Won hands go into a center pile; a team sweeps the pile when they win **2 hands in a row** (or win hand 13).
 
-## Scoring
-- The team with **7 or more tricks** wins the deal and earns **1 match point**.
-- Winning all 13 tricks (`13–0`) is a **Grand Court (Kot)** and earns **2 match points**.
-- The dealer rotates clockwise after each round. First team to the target score (`3`, `5`, or `7`) wins the match.
+## Winning Games & Series
+- A team needs **at least 7 hands** (out of 13) to win **1 game**.
+- Winning all 13 hands (`13–0`) is a **Court**.
+- The **winning team** chooses the trump suit for the next game.
+- Choose how many **games** to play (`1`–`15`) before starting.

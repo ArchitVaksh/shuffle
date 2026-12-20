@@ -1,5 +1,8 @@
 import { useState } from 'react'
 import type { ClientGameState, GameMode, SeatIndex } from '@shared/index.js'
+import { CheckIcon, CopyIcon } from './Icons.tsx'
+
+const GAME_PRESETS = [1, 3, 5, 7]
 
 interface HomeLobbyProps {
   initialName: string
@@ -10,7 +13,7 @@ interface HomeLobbyProps {
   onCreateRoom: (params: {
     name: string
     mode: GameMode
-    targetRounds: number
+    totalGames: number
     fillWithBots: boolean
   }) => void
   onJoinRoom: (params: { name: string; roomCode: string }) => void
@@ -28,14 +31,18 @@ export function HomeLobby({
   const [name, setName] = useState(initialName || '')
   const [roomCode, setRoomCode] = useState(initialRoomCode || '')
   const [mode, setMode] = useState<GameMode>('single_sir')
-  const [targetRounds, setTargetRounds] = useState(3)
+  const [totalGames, setTotalGames] = useState(3)
 
   const trimmedName = name.trim() || 'Player'
   const cleanCode = roomCode.trim().toUpperCase()
 
+  const adjustGames = (delta: number) => {
+    setTotalGames((prev) => Math.min(15, Math.max(1, prev + delta)))
+  }
+
   return (
     <div className="lobby-shell">
-      <div className="lobby-hero">
+      <header className="lobby-hero">
         <div className="suit-ribbon" aria-hidden="true">
           <span>♠</span>
           <span className="red">♥</span>
@@ -44,25 +51,21 @@ export function HomeLobby({
         </div>
         <h1 className="lobby-title">Court Piece</h1>
         <p className="lobby-subtitle">
-          Classic 4-player partnership trick-taking — play online with friends or smart bots.
+          Four players. Two partnerships. Play every card to win the game.
         </p>
-        <div className={`conn-pill ${connected ? 'conn-pill--online' : 'conn-pill--offline'}`}>
-          <span className="conn-dot" />
-          {connected ? 'Server connected' : 'Connecting to server…'}
-        </div>
-      </div>
+      </header>
 
       <div className="lobby-card">
         <div className="field-group">
           <label htmlFor="player-name" className="field-label">
-            Your Name
+            Name
           </label>
           <input
             id="player-name"
             type="text"
             className="text-input"
             maxLength={18}
-            placeholder="Enter display name"
+            placeholder="Your display name"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
@@ -70,10 +73,8 @@ export function HomeLobby({
 
         <div className="lobby-split">
           <section className="lobby-panel">
-            <h2 className="panel-heading">Start a Table</h2>
-
             <div className="field-group">
-              <span className="field-label">Game Mode</span>
+              <span className="field-label">Mode</span>
               <div className="segmented">
                 <button
                   type="button"
@@ -90,26 +91,44 @@ export function HomeLobby({
                   Double Sir
                 </button>
               </div>
-              <p className="field-hint">
-                {mode === 'single_sir'
-                  ? 'Every trick counts immediately. First team to 7 tricks wins the deal.'
-                  : 'Win 2 consecutive tricks to sweep the pile! A 13–0 sweep scores 2 points.'}
-              </p>
             </div>
 
             <div className="field-group">
-              <span className="field-label">Match Goal</span>
-              <div className="segmented segmented--3">
-                {[3, 5, 7].map((goal) => (
+              <span className="field-label">Games</span>
+              <div className="games-picker">
+                <div className="segmented segmented--4">
+                  {GAME_PRESETS.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      className={totalGames === n ? 'seg-btn active' : 'seg-btn'}
+                      onClick={() => setTotalGames(n)}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+                <div className="stepper">
                   <button
-                    key={goal}
                     type="button"
-                    className={targetRounds === goal ? 'seg-btn active' : 'seg-btn'}
-                    onClick={() => setTargetRounds(goal)}
+                    className="stepper-btn"
+                    onClick={() => adjustGames(-1)}
+                    disabled={totalGames <= 1}
+                    aria-label="Decrease games"
                   >
-                    First to {goal}
+                    −
                   </button>
-                ))}
+                  <span className="stepper-val">{totalGames}</span>
+                  <button
+                    type="button"
+                    className="stepper-btn"
+                    onClick={() => adjustGames(1)}
+                    disabled={totalGames >= 15}
+                    aria-label="Increase games"
+                  >
+                    +
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -119,36 +138,30 @@ export function HomeLobby({
                 className="btn btn--primary"
                 disabled={!connected || busy}
                 onClick={() =>
-                  onCreateRoom({ name: trimmedName, mode, targetRounds, fillWithBots: false })
+                  onCreateRoom({ name: trimmedName, mode, totalGames, fillWithBots: true })
                 }
               >
-                Create Multiplayer Room
+                Play Now
               </button>
               <button
                 type="button"
-                className="btn btn--gold"
+                className="btn btn--secondary"
                 disabled={!connected || busy}
                 onClick={() =>
-                  onCreateRoom({ name: trimmedName, mode, targetRounds, fillWithBots: true })
+                  onCreateRoom({ name: trimmedName, mode, totalGames, fillWithBots: false })
                 }
               >
-                Quick Play vs Bots
+                Create Room
               </button>
             </div>
           </section>
 
-          <div className="lobby-divider" aria-hidden="true">
-            <span>OR</span>
-          </div>
+          <div className="lobby-divider" aria-hidden="true" />
 
           <section className="lobby-panel">
-            <h2 className="panel-heading">Join a Table</h2>
-            <p className="field-hint">
-              Paste a 5-character room code from your friend to take a seat at their table.
-            </p>
             <div className="field-group">
               <label htmlFor="room-code" className="field-label">
-                Room Code
+                Join Room
               </label>
               <input
                 id="room-code"
@@ -167,21 +180,16 @@ export function HomeLobby({
             </div>
             <button
               type="button"
-              className="btn btn--secondary"
+              className="btn btn--secondary btn--full"
               disabled={!connected || busy || cleanCode.length < 4}
               onClick={() => onJoinRoom({ name: trimmedName, roomCode: cleanCode })}
             >
-              Join Room
+              Join Table
             </button>
 
-            <div className="mini-rules">
-              <h3>Quick Rules</h3>
-              <ul>
-                <li>4 players in 2 teams: seats sit opposite their partner.</li>
-                <li>Deal 5 cards first; the eldest hand chooses Trump (Rang).</li>
-                <li>Deal the remaining 8 cards, then play 13 tricks following suit.</li>
-                <li>Win 7+ tricks to win the deal. A 13–0 Court earns 2 match points!</li>
-              </ul>
+            <div className="conn-line">
+              <span className={`conn-dot ${connected ? 'conn-dot--on' : ''}`} />
+              {connected ? 'Ready to play' : 'Connecting…'}
             </div>
           </section>
         </div>
@@ -199,7 +207,7 @@ interface RoomLoungeProps {
   onRemoveBot: (seat: SeatIndex) => void
   onFillBots: () => void
   onSwapSeat: (seat: SeatIndex) => void
-  onUpdateSettings: (payload: { mode?: GameMode; targetRounds?: number }) => void
+  onUpdateSettings: (payload: { mode?: GameMode; totalGames?: number }) => void
   onStartGame: () => void
   onLeaveRoom: () => void
 }
@@ -232,12 +240,9 @@ export function RoomLounge({
     }
   }
 
-  // Relative seat labels: Seat 0 & 2 = Team A, Seat 1 & 3 = Team B
-  const seatRows: { seat: SeatIndex; team: 'A' | 'B' }[] = [
-    { seat: 0, team: 'A' },
-    { seat: 2, team: 'A' },
-    { seat: 1, team: 'B' },
-    { seat: 3, team: 'B' },
+  const teamConfig: { label: 'A' | 'B'; seats: [SeatIndex, SeatIndex]; note: string }[] = [
+    { label: 'A', seats: [0, 2], note: 'Opposite seats' },
+    { label: 'B', seats: [1, 3], note: 'Opposite seats' },
   ]
 
   return (
@@ -245,12 +250,13 @@ export function RoomLounge({
       <div className="lobby-card lounge-card">
         <div className="lounge-header">
           <div>
-            <span className="eyebrow">Waiting Room</span>
-            <h1 className="lounge-code">Table {state.roomCode}</h1>
+            <span className="eyebrow">Table Code</span>
+            <h1 className="lounge-code">{state.roomCode}</h1>
           </div>
           <div className="lounge-actions-top">
-            <button type="button" className="btn btn--secondary btn--sm" onClick={handleCopy}>
-              {copied ? 'Link Copied!' : 'Copy Invite Link'}
+            <button type="button" className="btn btn--secondary btn--sm icon-text-btn" onClick={handleCopy}>
+              {copied ? <CheckIcon /> : <CopyIcon />}
+              {copied ? 'Copied' : 'Invite'}
             </button>
             <button type="button" className="btn btn--ghost btn--sm" onClick={onLeaveRoom}>
               Leave
@@ -259,15 +265,25 @@ export function RoomLounge({
         </div>
 
         <div className="teams-grid">
-          {(['A', 'B'] as const).map((teamLabel) => {
-            const teamSeats = seatRows.filter((r) => r.team === teamLabel)
+          {teamConfig.map(({ label, seats, note }) => {
+            const rosterNames = seats
+              .map((s) => state.players[s]?.name)
+              .filter(Boolean)
+              .join(' & ')
             return (
-              <div key={teamLabel} className={`team-box team-box--${teamLabel.toLowerCase()}`}>
+              <div key={label} className={`team-box team-box--${label.toLowerCase()}`}>
                 <div className="team-box__header">
-                  <span>Team {teamLabel}</span>
-                  <span className="team-tag">Partners</span>
+                  <div>
+                    <span className="team-box__title">
+                      <span className={`team-swatch team-swatch--${label.toLowerCase()}`} />
+                      Team {label}
+                    </span>
+                    <span className="team-box__roster">
+                      {rosterNames || note}
+                    </span>
+                  </div>
                 </div>
-                {teamSeats.map(({ seat }) => {
+                {seats.map((seat) => {
                   const player = state.players[seat]
                   const isMe = state.mySeat === seat
                   return (
@@ -276,20 +292,15 @@ export function RoomLounge({
                       className={`seat-slot ${isMe ? 'seat-slot--me' : ''} ${player ? '' : 'seat-slot--empty'}`}
                     >
                       <div className="seat-slot__info">
-                        <span className="seat-num">Seat {seat + 1}</span>
                         {player ? (
-                          <div className="seat-player">
-                            <span className="seat-name">
-                              {player.name}
-                              {isMe && <span className="badge badge--me">You</span>}
-                              {player.isHost && <span className="badge badge--host">Host</span>}
-                              {!player.isBot && !player.connected && (
-                                <span className="badge badge--offline">Offline</span>
-                              )}
-                            </span>
-                          </div>
+                          <span className="seat-name">
+                            {player.name}
+                            {isMe && <span className="badge badge--me">You</span>}
+                            {player.isBot && <span className="badge badge--bot">Bot</span>}
+                            {player.isHost && <span className="badge badge--host">Host</span>}
+                          </span>
                         ) : (
-                          <span className="seat-empty-label">Empty seat</span>
+                          <span className="seat-empty-label">Open seat</span>
                         )}
                       </div>
                       <div className="seat-slot__btns">
@@ -300,12 +311,12 @@ export function RoomLounge({
                               className="mini-btn"
                               onClick={() => onSwapSeat(seat)}
                             >
-                              Sit Here
+                              Sit
                             </button>
                             {isHost && (
                               <button
                                 type="button"
-                                className="mini-btn mini-btn--gold"
+                                className="mini-btn mini-btn--accent"
                                 onClick={() => onAddBot(seat)}
                               >
                                 + Bot
@@ -320,7 +331,7 @@ export function RoomLounge({
                               className="mini-btn"
                               onClick={() => onSwapSeat(seat)}
                             >
-                              Take Seat
+                              Sit
                             </button>
                             {isHost && (
                               <button
@@ -328,7 +339,7 @@ export function RoomLounge({
                                 className="mini-btn mini-btn--danger"
                                 onClick={() => onRemoveBot(seat)}
                               >
-                                Remove
+                                ×
                               </button>
                             )}
                           </>
@@ -366,19 +377,27 @@ export function RoomLounge({
           </div>
 
           <div className="setting-item">
-            <span className="field-label">First To</span>
-            <div className="segmented segmented--3">
-              {[3, 5, 7].map((goal) => (
-                <button
-                  key={goal}
-                  type="button"
-                  disabled={!isHost}
-                  className={state.targetRounds === goal ? 'seg-btn active' : 'seg-btn'}
-                  onClick={() => onUpdateSettings({ targetRounds: goal })}
-                >
-                  {goal} pts
-                </button>
-              ))}
+            <span className="field-label">Games</span>
+            <div className="stepper stepper--wide">
+              <button
+                type="button"
+                className="stepper-btn"
+                disabled={!isHost || state.totalGames <= 1}
+                onClick={() => onUpdateSettings({ totalGames: state.totalGames - 1 })}
+                aria-label="Decrease games"
+              >
+                −
+              </button>
+              <span className="stepper-val">{state.totalGames}</span>
+              <button
+                type="button"
+                className="stepper-btn"
+                disabled={!isHost || state.totalGames >= 15}
+                onClick={() => onUpdateSettings({ totalGames: state.totalGames + 1 })}
+                aria-label="Increase games"
+              >
+                +
+              </button>
             </div>
           </div>
         </div>
@@ -390,20 +409,20 @@ export function RoomLounge({
             <>
               {occupiedCount < 4 && (
                 <button type="button" className="btn btn--secondary" onClick={onFillBots}>
-                  Fill Empty Seats with Bots ({4 - occupiedCount})
+                  Fill Empty ({4 - occupiedCount})
                 </button>
               )}
               <button
                 type="button"
-                className="btn btn--gold"
+                className="btn btn--primary"
                 disabled={!canStart}
                 onClick={onStartGame}
               >
-                {canStart ? 'Deal & Start Match' : `Waiting for ${4 - occupiedCount} more…`}
+                {canStart ? 'Deal Cards' : `Need ${4 - occupiedCount} more`}
               </button>
             </>
           ) : (
-            <p className="waiting-note">Waiting for the host to start the game…</p>
+            <p className="waiting-note">Waiting for host…</p>
           )}
         </div>
       </div>

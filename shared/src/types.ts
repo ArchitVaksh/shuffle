@@ -68,11 +68,23 @@ export type GameMode = 'single_sir' | 'double_sir'
 
 export type GamePhase =
   | 'lobby'
+  | 'dealing_initial'
   | 'selecting_trump'
+  | 'dealing_second'
+  | 'dealing_third'
   | 'playing'
-  | 'trick_end'
-  | 'round_end'
+  | 'hand_end'
+  | 'game_end'
   | 'match_end'
+
+export interface DealBatch {
+  id: number
+  stage: 'initial' | 'second' | 'third'
+  cardsPerPlayer: 5 | 4
+  startSeat: SeatIndex
+  shuffle: boolean
+  durationMs: number
+}
 
 export interface SeatPlayer {
   seat: SeatIndex
@@ -87,8 +99,8 @@ export interface PlayedCard {
   card: Card
 }
 
-export interface TrickSummary {
-  trickNumber: number
+export interface HandSummary {
+  handNumber: number
   leader: SeatIndex
   cards: PlayedCard[]
   winner: SeatIndex
@@ -97,15 +109,15 @@ export interface TrickSummary {
   awardedCount: number // 0 when deferred, 1 in single_sir, 2+ when sweeping double_sir pile
 }
 
-export interface RoundSummary {
-  roundNumber: number
+export interface GameSummary {
+  gameNumber: number
   trumpSuit: Suit
   trumpCaller: SeatIndex
-  tricksWon: [number, number]
+  handsWon: [number, number]
   winnerTeam: TeamIndex
-  isCourt: boolean // 13-0 or all 7 consecutive? Strictly 13-0 or 7-0 in single_sir/double_sir marked clearly
-  isFullSweep: boolean // 13-0 (Kot / Grand Court)
-  pointsAwarded: [number, number]
+  isCourt: boolean // 13-0 full sweep
+  isFullSweep: boolean
+  courtsTotal: [number, number]
 }
 
 export interface ChatMessage {
@@ -120,29 +132,32 @@ export interface ChatMessage {
 export interface ClientGameState {
   roomCode: string
   mode: GameMode
-  targetRounds: number
+  totalGames: number
   phase: GamePhase
   mySeat: SeatIndex | null
   hostSeat: SeatIndex
   players: (SeatPlayer | null)[]
-  roundNumber: number
+  gameNumber: number
   dealerSeat: SeatIndex
   trumpCallerSeat: SeatIndex
   trumpSuit: Suit | null
   currentTurnSeat: SeatIndex | null
-  trickNumber: number // 1..13
-  trickLeaderSeat: SeatIndex | null
-  currentTrick: PlayedCard[]
+  handNumber: number // 1..13
+  handLeaderSeat: SeatIndex | null
+  currentHand: PlayedCard[]
   pendingPileCount: number // for double_sir
   lastStreakTeam: TeamIndex | null // for double_sir
-  tricksWon: [number, number]
-  scores: [number, number] // deals/points won in match
+  handsWon: [number, number]
+  gamesWon: [number, number]
+  courts: [number, number]
   hand: Card[] // only the viewing player's cards
   handCounts: [number, number, number, number]
   legalCardIds: string[]
-  lastTrick: TrickSummary | null
-  roundSummary: RoundSummary | null
+  lastHand: HandSummary | null
+  gameSummary: GameSummary | null
   matchWinnerTeam: TeamIndex | null
+  matchTied: boolean
+  dealBatch: DealBatch | null
   messages: ChatMessage[]
   turnDeadline: number | null // epoch ms
 }
@@ -162,7 +177,7 @@ export interface BasicAck {
 
 export interface ClientToServerEvents {
   'room:create': (
-    payload: { name: string; mode?: GameMode; targetRounds?: number; fillWithBots?: boolean },
+    payload: { name: string; mode?: GameMode; totalGames?: number; fillWithBots?: boolean },
     ack: (res: JoinAck) => void,
   ) => void
   'room:join': (
@@ -174,14 +189,14 @@ export interface ClientToServerEvents {
   'room:remove_bot': (payload: { seat: SeatIndex }, ack?: (res: BasicAck) => void) => void
   'room:fill_bots': (ack?: (res: BasicAck) => void) => void
   'room:update_settings': (
-    payload: { mode?: GameMode; targetRounds?: number },
+    payload: { mode?: GameMode; totalGames?: number },
     ack?: (res: BasicAck) => void,
   ) => void
   'room:swap_seat': (payload: { seat: SeatIndex }, ack?: (res: BasicAck) => void) => void
   'game:start': (ack?: (res: BasicAck) => void) => void
   'game:select_trump': (payload: { suit: Suit }, ack?: (res: BasicAck) => void) => void
   'game:play_card': (payload: { cardId: string }, ack?: (res: BasicAck) => void) => void
-  'game:next_round': (ack?: (res: BasicAck) => void) => void
+  'game:next_game': (ack?: (res: BasicAck) => void) => void
   'game:rematch': (ack?: (res: BasicAck) => void) => void
   'chat:send': (
     payload: { text: string; kind?: 'chat' | 'emote' },

@@ -1,26 +1,26 @@
 # Court Piece Online
 
-Real-time multiplayer **Court Piece (Rang)** card game built with React 19, TypeScript, Vite, Express, and Socket.IO.
+Minimalist real-time multiplayer **Court Piece (Rang)** card game built with React 19, TypeScript, Vite, Express, and Socket.IO.
 
 ## Features
-- Online 4-player rooms with 5-character codes and shareable `?room=CODE` invite links
-- **Single Sir** (classic) and **Double Sir** modes, first to 3 / 5 / 7 match points
-- Smart AI bots to fill empty seats or jump straight into **Quick Play vs Bots**
-- Authoritative server-side move validation (private hands, follow-suit enforcement, turn timers)
-- Automatic reconnection via session token if you refresh the page
-- In-game chat, quick reaction emotes, and responsive felt card table
+- Minimalist emerald-felt table UI with clean player names (no bot labels once a game begins)
+- Animated **shuffle**, **5 → 4 → 4 card dealing**, **card throw**, and **hand-win sweep**
+- Synthesized **Web Audio** sound effects for shuffling, dealing, throwing cards, trump selection, and winning hands/games (with mute toggle)
+- **Random trump caller** on game 1; **winning team chooses trump** in every subsequent game
+- **Single Sir** and **Double Sir** modes, plus customizable number of **games** to play (`1`–`15`)
+- 5-character room codes, shareable `?room=CODE` invite links, reconnect tokens, and chat/emotes
 
 ## Quick Start
 ```bash
 npm run dev
 ```
-Open `http://localhost:5173` in your browser. Share your room code or invite link with friends (or click **Quick Play vs Bots**).
+Open `http://localhost:5173` — click **Play Now** for an instant match or **Create Room** to invite friends.
 
 ## Scripts
-- `npm run dev` — Run server (`:3001`) and client (`:5173`) together
-- `npm test` — Run unit and multiplayer flow tests
-- `npm run build` — Build both client and server
-- `npm start` — Run the production server (serves `client/dist`)
+- `npm run dev` — Run server (`:3001`) and client (`:5173`)
+- `npm test` — Run rules & multiplayer flow tests
+- `npm run build` — Build client and server
+- `npm start` — Run production server (serves `client/dist`)
 
 ## Docs
 - [Rules](docs/RULES.md)

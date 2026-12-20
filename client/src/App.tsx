@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ClientGameState, GameMode, SeatIndex, Suit } from '@shared/index.js'
+import { unlockAudio } from './audio.ts'
 import { GameTable } from './components/GameTable.tsx'
 import { HomeLobby, RoomLounge } from './components/Lobby.tsx'
 import { loadSavedName, loadSession, savePlayerName, saveSession, socket } from './socket.ts'
@@ -39,7 +40,20 @@ export default function App() {
   const showError = useCallback((msg: string) => {
     setError(msg)
     if (errorTimerRef.current) window.clearTimeout(errorTimerRef.current)
-    errorTimerRef.current = window.setTimeout(() => setError(null), 4500)
+    errorTimerRef.current = window.setTimeout(() => setError(null), 4000)
+  }, [])
+
+  // Unlock Web Audio on first user interaction so card sounds play immediately
+  useEffect(() => {
+    const unlock = () => {
+      unlockAudio()
+    }
+    window.addEventListener('pointerdown', unlock, { once: true })
+    window.addEventListener('keydown', unlock, { once: true })
+    return () => {
+      window.removeEventListener('pointerdown', unlock)
+      window.removeEventListener('keydown', unlock)
+    }
   }, [])
 
   useEffect(() => {
@@ -107,9 +121,10 @@ export default function App() {
   const handleCreateRoom = (params: {
     name: string
     mode: GameMode
-    targetRounds: number
+    totalGames: number
     fillWithBots: boolean
   }) => {
+    unlockAudio()
     savePlayerName(params.name)
     setBusy(true)
     setError(null)
@@ -127,6 +142,7 @@ export default function App() {
   }
 
   const handleJoinRoom = (params: { name: string; roomCode: string }) => {
+    unlockAudio()
     savePlayerName(params.name)
     setBusy(true)
     setError(null)
@@ -185,13 +201,14 @@ export default function App() {
     })
   }
 
-  const handleUpdateSettings = (payload: { mode?: GameMode; targetRounds?: number }) => {
+  const handleUpdateSettings = (payload: { mode?: GameMode; totalGames?: number }) => {
     socket.emit('room:update_settings', payload, (res) => {
       if (!res.ok && res.error) showError(res.error)
     })
   }
 
   const handleStartGame = () => {
+    unlockAudio()
     socket.emit('game:start', (res) => {
       if (!res.ok && res.error) showError(res.error)
     })
@@ -209,13 +226,15 @@ export default function App() {
     })
   }
 
-  const handleNextRound = () => {
-    socket.emit('game:next_round', (res) => {
+  const handleNextGame = () => {
+    unlockAudio()
+    socket.emit('game:next_game', (res) => {
       if (!res.ok && res.error) showError(res.error)
     })
   }
 
   const handleRematch = () => {
+    unlockAudio()
     socket.emit('game:rematch', (res) => {
       if (!res.ok && res.error) showError(res.error)
     })
@@ -263,7 +282,7 @@ export default function App() {
       error={error}
       onSelectTrump={handleSelectTrump}
       onPlayCard={handlePlayCard}
-      onNextRound={handleNextRound}
+      onNextGame={handleNextGame}
       onRematch={handleRematch}
       onLeave={handleLeave}
       onSendChat={handleSendChat}

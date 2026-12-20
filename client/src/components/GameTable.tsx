@@ -7,7 +7,24 @@ import {
   getTeam,
 } from '@shared/index.js'
 import type { ClientGameState, SeatIndex, Suit } from '@shared/index.js'
+import {
+  isSoundMuted,
+  playSelectTrump,
+  playThrowCard,
+  playWinGame,
+  playWinHand,
+  setSoundMuted,
+} from '../audio.ts'
 import { CardBack, CardView } from './CardView.tsx'
+import { DealingLayer } from './DealingLayer.tsx'
+import {
+  ChatIcon,
+  CheckIcon,
+  CopyIcon,
+  LeaveIcon,
+  VolumeOffIcon,
+  VolumeOnIcon,
+} from './Icons.tsx'
 import { RoundModal } from './RoundModal.tsx'
 
 type RelativePos = 'south' | 'west' | 'north' | 'east'
@@ -19,7 +36,7 @@ interface GameTableProps {
   error: string | null
   onSelectTrump: (suit: Suit) => void
   onPlayCard: (cardId: string) => void
-  onNextRound: () => void
+  onNextGame: () => void
   onRematch: () => void
   onLeave: () => void
   onSendChat: (text: string, kind: 'chat' | 'emote') => void
@@ -30,7 +47,7 @@ export function GameTable({
   error,
   onSelectTrump,
   onPlayCard,
-  onNextRound,
+  onNextGame,
   onRematch,
   onLeave,
   onSendChat,
@@ -38,9 +55,16 @@ export function GameTable({
   const [chatOpen, setChatOpen] = useState(false)
   const [chatText, setChatText] = useState('')
   const [copied, setCopied] = useState(false)
+  const [muted, setMuted] = useState(() => isSoundMuted())
   const [now, setNow] = useState(() => Date.now())
   const [lastSeenMsgCount, setLastSeenMsgCount] = useState(state.messages.length)
+  const [sweeping, setSweeping] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
+
+  const prevCardCountRef = useRef(state.currentHand.length)
+  const prevPhaseRef = useRef(state.phase)
+  const prevTrumpRef = useRef<Suit | null>(state.trumpSuit)
+  const sweepTimerRef = useRef<number | null>(null)
 
   const baseSeat: SeatIndex = state.mySeat ?? 0
   const myTeam = getTeam(baseSeat)
@@ -61,6 +85,62 @@ export function GameTable({
   }, [])
 
   useEffect(() => {
+    const prevCount = prevCardCountRef.current
+    const curCount = state.currentHand.length
+    if (curCount > prevCount && (state.phase === 'playing' || state.phase === 'hand_end')) {
+      playThrowCard()
+    }
+    prevCardCountRef.current = curCount
+  }, [state.currentHand.length, state.phase])
+
+  useEffect(() => {
+    if (state.trumpSuit && state.trumpSuit !== prevTrumpRef.current) {
+      playSelectTrump()
+    }
+    prevTrumpRef.current = state.trumpSuit
+  }, [state.trumpSuit])
+
+  useEffect(() => {
+    const prevPhase = prevPhaseRef.current
+    prevPhaseRef.current = state.phase
+
+    if (sweepTimerRef.current) {
+      window.clearTimeout(sweepTimerRef.current)
+      sweepTimerRef.current = null
+    }
+
+    if (state.phase === 'hand_end' && prevPhase !== 'hand_end') {
+      const winnerTeam = state.lastHand?.winningTeam ?? 0
+      playWinHand(winnerTeam === myTeam)
+      sweepTimerRef.current = window.setTimeout(() => {
+        setSweeping(true)
+      }, 650)
+      return () => {
+        if (sweepTimerRef.current) {
+          window.clearTimeout(sweepTimerRef.current)
+          sweepTimerRef.current = null
+        }
+      }
+    }
+
+    if (
+      (state.phase === 'game_end' && prevPhase !== 'game_end') ||
+      (state.phase === 'match_end' && prevPhase !== 'match_end')
+    ) {
+      const won =
+        state.phase === 'match_end'
+          ? state.matchWinnerTeam === myTeam
+          : state.gameSummary?.winnerTeam === myTeam
+      playWinGame(won)
+    }
+
+    if (state.phase !== 'hand_end') {
+      const id = window.setTimeout(() => setSweeping(false), 0)
+      return () => window.clearTimeout(id)
+    }
+  }, [state.phase, state.lastHand, state.gameSummary, state.matchWinnerTeam, myTeam])
+
+  useEffect(() => {
     if (chatOpen) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
     }
@@ -68,8 +148,15 @@ export function GameTable({
 
   const toggleChat = () => {
     setChatOpen((prev) => {
-      const next = !prev
       setLastSeenMsgCount(state.messages.length)
+      return !prev
+    })
+  }
+
+  const toggleMute = () => {
+    setMuted((prev) => {
+      const next = !prev
+      setSoundMuted(next)
       return next
     })
   }
@@ -81,13 +168,21 @@ export function GameTable({
   const unreadCount = chatOpen ? 0 : Math.max(0, state.messages.length - lastSeenMsgCount)
   const legalSet = useMemo(() => new Set(state.legalCardIds), [state.legalCardIds])
 
+  const isDealing =
+    state.phase === 'dealing_initial' ||
+    state.phase === 'dealing_second' ||
+    state.phase === 'dealing_third'
   const isMyTurn = state.mySeat !== null && state.currentTurnSeat === state.mySeat
   const isSelectingTrump = state.phase === 'selecting_trump'
   const iAmChoosingTrump = isSelectingTrump && state.mySeat === state.trumpCallerSeat
-  const trickWinnerSeat = state.phase === 'trick_end' ? (state.lastTrick?.winner ?? null) : null
+  const handWinnerSeat = state.phase === 'hand_end' ? (state.lastHand?.winner ?? null) : null
+  const handWinnerPos = handWinnerSeat !== null ? posForSeat(handWinnerSeat) : null
 
   const activeTurnName =
-    state.currentTurnSeat !== null ? (state.players[state.currentTurnSeat]?.name ?? 'Player') : null
+    state.currentTurnSeat !== null ? (state.players[state.currentTurnSeat]?.name ?? '') : ''
+
+  const teamMembers = (team: 0 | 1) =>
+    [state.players[team]?.name ?? '—', state.players[team + 2]?.name ?? '—'].join(' · ')
 
   const handleCopyInvite = async () => {
     const url = `${window.location.origin}${window.location.pathname}?room=${state.roomCode}`
@@ -108,111 +203,133 @@ export function GameTable({
     setChatText('')
   }
 
-  // Group subtle floating latest emote per seat (last 5 seconds)
   const recentEmotes = useMemo(() => {
     const map = new Map<SeatIndex, string>()
     for (let i = state.messages.length - 1; i >= 0; i--) {
       const m = state.messages[i]
-      if (m.kind === 'emote' && m.seat !== null && now - m.timestamp < 5000 && !map.has(m.seat)) {
+      if (m.kind === 'emote' && m.seat !== null && now - m.timestamp < 4500 && !map.has(m.seat)) {
         map.set(m.seat, m.text)
       }
     }
     return map
   }, [state.messages, now])
 
-  const teamScoreBadge = (team: 0 | 1) => (
-    <div className={`score-team ${team === myTeam ? 'score-team--mine' : ''}`}>
-      <span className="score-team__label">
-        Team {team === 0 ? 'A' : 'B'}
-        {team === myTeam ? ' (You)' : ''}
-      </span>
-      <span className="score-team__tricks">
-        <strong>{state.tricksWon[team]}</strong> tricks
-      </span>
-      <span className="score-team__match">
-        {state.scores[team]}/{state.targetRounds} pts
-      </span>
-    </div>
-  )
+  const displayedHand = state.phase === 'dealing_initial' ? [] : state.hand
+
+  const renderTeamCard = (team: 0 | 1) => {
+    const hands = state.handsWon[team]
+    const games = state.gamesWon[team]
+    return (
+      <div className={`team-score ${team === myTeam ? 'team-score--mine' : ''}`}>
+        <div className="team-score__head">
+          <span className={`team-swatch team-swatch--${team === 0 ? 'a' : 'b'}`} />
+          <span className="team-score__label">Team {team === 0 ? 'A' : 'B'}</span>
+          <span className="team-score__names">{teamMembers(team)}</span>
+        </div>
+        <div className="team-score__metrics">
+          <span><strong>{hands}</strong> {hands === 1 ? 'hand' : 'hands'}</span>
+          <span className="dot">·</span>
+          <span><strong>{games}</strong> {games === 1 ? 'game' : 'games'}</span>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="game-layout">
-      {/* Top scoreboard bar */}
+      {/* Frosted glass Apple-style navigation & scoreboard bar */}
       <header className="topbar">
         <div className="topbar__left">
           <button type="button" className="topbar-code" onClick={handleCopyInvite} title="Copy invite link">
             <span className="room-pill">{state.roomCode}</span>
-            <span className="copy-hint">{copied ? 'Copied!' : 'Invite'}</span>
+            {copied ? <CheckIcon /> : <CopyIcon />}
           </button>
-          <span className="mode-pill">
-            {state.mode === 'double_sir' ? 'Double Sir' : 'Single Sir'}
+          <span className="topbar-meta">
+            Game {state.gameNumber}/{state.totalGames}
           </span>
         </div>
 
         <div className="scoreboard">
-          {teamScoreBadge(0)}
-          <div className="trump-chip" title="Current trump suit (Rang)">
+          {renderTeamCard(0)}
+
+          <div
+            className={`trump-pill ${state.trumpSuit ? `trump-pill--${SUIT_COLORS[state.trumpSuit]}` : ''}`}
+            aria-label={state.trumpSuit ? `Trump suit is ${SUIT_NAMES[state.trumpSuit]}` : 'Trump suit not yet chosen'}
+          >
+            <span className="trump-pill__eyebrow">Trump</span>
             {state.trumpSuit ? (
-              <>
-                <span className={`trump-chip__symbol suit-text--${SUIT_COLORS[state.trumpSuit]}`}>
-                  {SUIT_SYMBOLS[state.trumpSuit]}
-                </span>
-                <span className="trump-chip__label">{SUIT_NAMES[state.trumpSuit]}</span>
-              </>
+              <span className="trump-pill__value">
+                <span className="trump-pill__symbol">{SUIT_SYMBOLS[state.trumpSuit]}</span>
+                <span>{SUIT_NAMES[state.trumpSuit]}</span>
+              </span>
             ) : (
-              <span className="trump-chip__label">Trump ?</span>
+              <span className="trump-pill__value trump-pill__value--pending">Pending</span>
             )}
           </div>
-          {teamScoreBadge(1)}
+
+          {renderTeamCard(1)}
         </div>
 
         <div className="topbar__right">
           <button
             type="button"
-            className="btn btn--ghost btn--sm chat-toggle"
-            onClick={toggleChat}
+            className="icon-btn"
+            onClick={toggleMute}
+            title={muted ? 'Unmute sounds' : 'Mute sounds'}
+            aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}
           >
-            Chat
+            {muted ? <VolumeOffIcon /> : <VolumeOnIcon />}
+          </button>
+          <button
+            type="button"
+            className="icon-btn chat-toggle"
+            onClick={toggleChat}
+            title="Chat"
+            aria-label="Toggle chat"
+          >
+            <ChatIcon />
             {unreadCount > 0 && <span className="unread-dot">{unreadCount}</span>}
           </button>
-          <button type="button" className="btn btn--ghost btn--sm" onClick={onLeave}>
-            Leave
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onLeave}
+            title="Leave table"
+            aria-label="Leave table"
+          >
+            <LeaveIcon />
           </button>
         </div>
       </header>
 
-      {/* Main arena */}
+      {/* Main studio canvas holding the floating matte felt table */}
       <main className="table-arena">
         <div className="felt-table">
           <div className="felt-inner-ring" aria-hidden="true" />
 
-          {/* Status banner */}
+          {/* Subtle top-left table metadata */}
           <div className="table-meta">
-            <span>Round {state.roundNumber}</span>
-            <span className="dot">•</span>
-            <span>Trick {state.trickNumber}/13</span>
+            <span>Hand {state.handNumber} of 13</span>
             {state.mode === 'double_sir' && state.pendingPileCount > 0 && (
               <>
-                <span className="dot">•</span>
-                <span className="pile-pill">
-                  Pile: {state.pendingPileCount} (Team {state.lastStreakTeam === 0 ? 'A' : 'B'})
-                </span>
+                <span className="dot">·</span>
+                <span className="pile-pill">Pile {state.pendingPileCount}</span>
               </>
             )}
           </div>
 
-          {/* North (Partner), West, East opponent seats */}
+          {/* North (Partner), West, East seats */}
           {(['north', 'west', 'east'] as const).map((pos) => {
             const seat = seatForPos(pos)
             const player = state.players[seat]
-            const count = state.handCounts[seat]
+            const rawCount = state.handCounts[seat]
+            const visibleCount = state.phase === 'dealing_initial' ? 0 : rawCount
             const isTurn = state.currentTurnSeat === seat
-            const isDealer = state.dealerSeat === seat
             const isCaller = state.trumpCallerSeat === seat
-            const isWinner = trickWinnerSeat === seat
+            const isWinner = handWinnerSeat === seat
             const team = getTeam(seat)
             const emote = recentEmotes.get(seat)
-            const fanCount = Math.min(count, pos === 'north' ? 13 : 9)
+            const fanCount = Math.min(visibleCount, pos === 'north' ? 13 : 9)
 
             return (
               <div
@@ -220,31 +337,18 @@ export function GameTable({
                 className={`seat seat--${pos} ${isTurn ? 'seat--active' : ''} ${isWinner ? 'seat--winner' : ''}`}
               >
                 {emote && <div className="emote-bubble">{emote}</div>}
-                <div className={`player-badge team-accent--${team === 0 ? 'a' : 'b'}`}>
-                  <div className="player-badge__row">
-                    <span className="player-badge__name">
-                      {player?.name ?? 'Empty'}
-                    </span>
-                    {isDealer && (
-                      <span className="role-chip" title="Dealer">
-                        D
-                      </span>
-                    )}
+                <div className="player-badge">
+                  <span className={`team-swatch team-swatch--${team === 0 ? 'a' : 'b'}`} />
+                  <span className="player-badge__name">
+                    {player?.name ?? '—'}
                     {isCaller && (
-                      <span className="role-chip role-chip--trump" title="Trump Selector">
+                      <span className="caller-dot" title="Trump caller">
                         ★
                       </span>
                     )}
-                  </div>
-                  <div className="player-badge__sub">
-                    <span>{pos === 'north' ? 'Partner' : 'Opponent'}</span>
-                    <span className="dot">•</span>
-                    <span>Team {team === 0 ? 'A' : 'B'}</span>
-                    <span className="dot">•</span>
-                    <span>{count} cards</span>
-                  </div>
+                  </span>
                   {!player?.isBot && !player?.connected && (
-                    <span className="offline-tag">Disconnected</span>
+                    <span className="offline-tag">Offline</span>
                   )}
                   {isTurn && secondsLeft !== null && (
                     <span className={`turn-timer ${secondsLeft <= 8 ? 'turn-timer--low' : ''}`}>
@@ -253,7 +357,7 @@ export function GameTable({
                   )}
                 </div>
 
-                {count > 0 && (
+                {visibleCount > 0 && (
                   <div className={`opponent-hand opponent-hand--${pos}`}>
                     {Array.from({ length: fanCount }).map((_, idx) => (
                       <CardBack key={idx} size="xs" className="opp-card" />
@@ -264,16 +368,15 @@ export function GameTable({
             )
           })}
 
-          {/* Center trick area / Trump picker */}
+          {/* Center zone */}
           <div className="center-zone">
-            {isSelectingTrump ? (
+            {isDealing && state.dealBatch ? (
+              <DealingLayer batch={state.dealBatch} baseSeat={baseSeat} />
+            ) : isSelectingTrump ? (
               iAmChoosingTrump ? (
                 <div className="trump-picker">
-                  <span className="trump-picker__eyebrow">You are the Trump Caller</span>
-                  <h2 className="trump-picker__title">Choose Trump Suit (Rang)</h2>
-                  <p className="trump-picker__hint">
-                    Inspect your 5 cards below, then pick the suit that will dominate this deal.
-                  </p>
+                  <span className="trump-picker__eyebrow">Select Trump Suit</span>
+                  <h2 className="trump-picker__title">Choose for this game</h2>
                   <div className="trump-options">
                     {SUITS.map((suit) => (
                       <button
@@ -290,88 +393,82 @@ export function GameTable({
                 </div>
               ) : (
                 <div className="waiting-center">
-                  <div className="pulse-suit" aria-hidden="true">♠ ♥ ♣ ♦</div>
-                  <p>
-                    <strong>{state.players[state.trumpCallerSeat]?.name ?? 'Player'}</strong> is choosing trump…
-                  </p>
-                  {secondsLeft !== null && <span className="turn-timer">{secondsLeft}s</span>}
+                  <p>{state.players[state.trumpCallerSeat]?.name ?? 'Player'} is choosing trump…</p>
                 </div>
               )
             ) : (
-              <div className="trick-area">
-                {state.currentTrick.length === 0 && state.phase === 'playing' && (
-                  <div className="trick-placeholder">
-                    {isMyTurn ? 'Your lead — play any card' : `${activeTurnName ?? 'Waiting'} to lead`}
+              <div
+                className={`hand-area ${sweeping && handWinnerPos ? `hand-area--sweep-${handWinnerPos}` : ''}`}
+              >
+                {state.currentHand.length === 0 && state.phase === 'playing' && (
+                  <div className="hand-placeholder">
+                    {isMyTurn ? 'Your lead' : `${activeTurnName} to lead`}
                   </div>
                 )}
 
-                {state.currentTrick.map((play) => {
+                {state.currentHand.map((play) => {
                   const pos = posForSeat(play.seat)
-                  const isWinningCard = trickWinnerSeat === play.seat
+                  const isWinningCard = handWinnerSeat === play.seat
                   return (
-                    <div key={play.card.id} className={`trick-slot trick-slot--${pos}`}>
+                    <div key={play.card.id} className={`hand-slot hand-slot--${pos}`}>
                       <CardView
                         card={play.card}
                         size="md"
                         isTrump={state.trumpSuit === play.card.suit}
-                        isWinner={isWinningCard}
-                        className="trick-card-enter"
+                        isWinner={isWinningCard && !sweeping}
+                        className={`throw-from-${pos}`}
                       />
                     </div>
                   )
                 })}
 
-                {state.phase === 'trick_end' && state.lastTrick && (
-                  <div className="trick-toast">
-                    {state.mode === 'double_sir' && state.lastTrick.awardedTo === null
-                      ? `${state.players[state.lastTrick.winner]?.name ?? 'Player'} takes trick → pile (${state.pendingPileCount})`
+                {state.phase === 'hand_end' && state.lastHand && !sweeping && (
+                  <div className="hand-toast">
+                    {state.mode === 'double_sir' && state.lastHand.awardedTo === null
+                      ? `${state.players[state.lastHand.winner]?.name ?? 'Player'} · pile ${state.pendingPileCount}`
                       : state.mode === 'double_sir'
-                        ? `${state.players[state.lastTrick.winner]?.name ?? 'Player'} swept ${state.lastTrick.awardedCount} trick${state.lastTrick.awardedCount === 1 ? '' : 's'}!`
-                        : `${state.players[state.lastTrick.winner]?.name ?? 'Player'} wins the trick`}
+                        ? `${state.players[state.lastHand.winner]?.name ?? 'Player'} takes ${state.lastHand.awardedCount} hands`
+                        : `${state.players[state.lastHand.winner]?.name ?? 'Player'} wins hand`}
                   </div>
                 )}
               </div>
             )}
           </div>
 
-          {/* South (Player's own seat + interactive hand) */}
+          {/* South (You + your hand) */}
           <div
-            className={`seat seat--south ${isMyTurn ? 'seat--active' : ''} ${trickWinnerSeat === baseSeat ? 'seat--winner' : ''}`}
+            className={`seat seat--south ${isMyTurn ? 'seat--active' : ''} ${handWinnerSeat === baseSeat ? 'seat--winner' : ''}`}
           >
             <div className="south-header">
               {recentEmotes.get(baseSeat) && (
                 <div className="emote-bubble emote-bubble--south">{recentEmotes.get(baseSeat)}</div>
               )}
-              <div className={`player-badge player-badge--south team-accent--${myTeam === 0 ? 'a' : 'b'}`}>
+              <div className="player-badge player-badge--south">
+                <span className={`team-swatch team-swatch--${myTeam === 0 ? 'a' : 'b'}`} />
                 <span className="player-badge__name">
-                  {state.players[baseSeat]?.name ?? 'You'} <span className="badge badge--me">You</span>
+                  {state.players[baseSeat]?.name ?? 'You'}
+                  {state.trumpCallerSeat === baseSeat && (
+                    <span className="caller-dot" title="Trump caller">
+                      ★
+                    </span>
+                  )}
                 </span>
-                {state.dealerSeat === baseSeat && (
-                  <span className="role-chip" title="Dealer">D</span>
-                )}
-                {state.trumpCallerSeat === baseSeat && (
-                  <span className="role-chip role-chip--trump" title="Trump Selector">★</span>
-                )}
-                <span className="player-badge__sub">Team {myTeam === 0 ? 'A' : 'B'}</span>
+                <span className="team-tag-inline">Team {myTeam === 0 ? 'A' : 'B'}</span>
                 {isMyTurn && (
                   <span className="your-turn-pill">
-                    {iAmChoosingTrump ? 'Pick Trump' : 'Your Turn'}
+                    {iAmChoosingTrump ? 'Choose trump' : 'Your turn'}
                     {secondsLeft !== null ? ` · ${secondsLeft}s` : ''}
                   </span>
                 )}
-                {!isMyTurn && state.phase === 'playing' && activeTurnName && (
-                  <span className="turn-wait-pill">Waiting: {activeTurnName}</span>
-                )}
               </div>
 
-              <div className="quick-emotes" aria-label="Send quick emote">
+              <div className="quick-emotes" aria-label="Reactions">
                 {QUICK_EMOTES.map((emote) => (
                   <button
                     key={emote}
                     type="button"
                     className="emote-btn"
                     onClick={() => onSendChat(emote, 'emote')}
-                    title={`Send ${emote}`}
                   >
                     {emote}
                   </button>
@@ -382,18 +479,18 @@ export function GameTable({
             {error && <div className="table-error" role="alert">{error}</div>}
 
             <div className="player-hand" role="group" aria-label="Your cards">
-              {state.hand.map((card, index) => {
+              {displayedHand.map((card, index) => {
                 const isPlayable = state.phase === 'playing' && isMyTurn && legalSet.has(card.id)
                 const isDimmed = state.phase === 'playing' && isMyTurn && !legalSet.has(card.id)
-                const total = state.hand.length
+                const total = displayedHand.length
                 const mid = (total - 1) / 2
-                const angle = total > 1 ? ((index - mid) / Math.max(mid, 1)) * 6 : 0
-                const lift = Math.abs(index - mid) * 1.4
+                const angle = total > 1 ? ((index - mid) / Math.max(mid, 1)) * 4.5 : 0
+                const lift = Math.abs(index - mid) * 1.1
 
                 return (
                   <div
                     key={card.id}
-                    className="hand-card-wrap"
+                    className="hand-card-wrap hand-card-arrive"
                     style={{
                       transform: `rotate(${angle}deg) translateY(${lift}px)`,
                       zIndex: index + 1,
@@ -414,11 +511,11 @@ export function GameTable({
           </div>
         </div>
 
-        {/* Collapsible Chat Drawer */}
+        {/* Frosted glass chat drawer */}
         {chatOpen && (
-          <aside className="chat-drawer" aria-label="Table chat">
+          <aside className="chat-drawer" aria-label="Chat">
             <div className="chat-drawer__header">
-              <span>Table Chat</span>
+              <span>Chat</span>
               <button
                 type="button"
                 className="icon-close"
@@ -444,11 +541,11 @@ export function GameTable({
                 type="text"
                 className="text-input"
                 maxLength={180}
-                placeholder="Say something…"
+                placeholder="Message…"
                 value={chatText}
                 onChange={(e) => setChatText(e.target.value)}
               />
-              <button type="submit" className="btn btn--gold btn--sm">
+              <button type="submit" className="btn btn--primary btn--sm">
                 Send
               </button>
             </form>
@@ -456,10 +553,10 @@ export function GameTable({
         )}
       </main>
 
-      {(state.phase === 'round_end' || state.phase === 'match_end') && (
+      {(state.phase === 'game_end' || state.phase === 'match_end') && (
         <RoundModal
           state={state}
-          onNextRound={onNextRound}
+          onNextGame={onNextGame}
           onRematch={onRematch}
           onLeave={onLeave}
         />

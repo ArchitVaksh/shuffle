@@ -2,17 +2,18 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import {
   SUIT_NAMES,
   SUIT_SYMBOLS,
-  applyTrickScoring,
+  applyHandScoring,
   chooseBotCard,
   chooseBotTrump,
-  computeRoundResult,
+  computeGameResult,
   createDeck,
-  determineTrickWinner,
+  determineHandWinner,
   getLegalCards,
   getTeam,
-  isRoundComplete,
+  isGameComplete,
   isValidPlay,
   nextSeat,
+  prevSeat,
   shuffleDeck,
   sortHand,
 } from '../../shared/src/index.js'
@@ -20,21 +21,24 @@ import type {
   Card,
   ChatMessage,
   ClientGameState,
+  DealBatch,
   GameMode,
   GamePhase,
+  GameSummary,
+  HandSummary,
   PlayedCard,
-  RoundSummary,
   SeatIndex,
   SeatPlayer,
   Suit,
   TeamIndex,
-  TrickSummary,
 } from '../../shared/src/index.js'
 
-const BOT_NAMES = ['Aarav', 'Maya', 'Zoya', 'Kabir', 'Riya', 'Dev', 'Noor', 'Tara']
+const PLAYER_NAMES = ['Aarav', 'Maya', 'Zoya', 'Kabir', 'Riya', 'Dev', 'Noor', 'Tara']
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const MAX_MESSAGES = 60
-const TRICK_END_DELAY_MS = 1350
+const DEAL_INITIAL_MS = 1850 // shuffle riffle + 5 cards × 4 players
+const DEAL_BATCH_MS = 1200 // 4 cards × 4 players
+const HAND_END_DELAY_MS = 1450 // highlight winner + sweep animation
 const BOT_THINK_DELAY_MS = 650
 const BOT_TRUMP_DELAY_MS = 900
 const TURN_TIMEOUT_MS = 35000
@@ -53,31 +57,36 @@ export interface SeatRecord {
 export interface RoomRecord {
   code: string
   mode: GameMode
-  targetRounds: number
+  totalGames: number
   phase: GamePhase
   hostSeat: SeatIndex
   seats: (SeatRecord | null)[]
   remainingDeck: Card[]
-  roundNumber: number
+  gameNumber: number
   dealerSeat: SeatIndex
   trumpCallerSeat: SeatIndex
+  lastTrumpCallerByTeam: [SeatIndex | null, SeatIndex | null]
   trumpSuit: Suit | null
   currentTurnSeat: SeatIndex | null
-  trickNumber: number
-  trickLeaderSeat: SeatIndex | null
-  currentTrick: PlayedCard[]
+  handNumber: number
+  handLeaderSeat: SeatIndex | null
+  currentHand: PlayedCard[]
   pendingPileCount: number
   lastStreakTeam: TeamIndex | null
-  tricksWon: [number, number]
-  scores: [number, number]
-  lastTrick: TrickSummary | null
-  roundSummary: RoundSummary | null
+  handsWon: [number, number]
+  gamesWon: [number, number]
+  courts: [number, number]
+  lastHand: HandSummary | null
+  gameSummary: GameSummary | null
   matchWinnerTeam: TeamIndex | null
+  matchTied: boolean
+  dealBatchCounter: number
+  dealBatch: DealBatch | null
   messages: ChatMessage[]
   turnDeadline: number | null
   lastActivityAt: number
   timer: ReturnType<typeof setTimeout> | null
-  trickTimer: ReturnType<typeof setTimeout> | null
+  phaseTimer: ReturnType<typeof setTimeout> | null
 }
 
 export interface StateBroadcaster {
@@ -101,11 +110,16 @@ function sanitizeName(raw: string): string {
   return trimmed.length > 0 ? trimmed : 'Player'
 }
 
+function clampTotalGames(raw: number | undefined): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 3
+  return Math.min(15, Math.max(1, Math.round(raw)))
+}
+
 function pickBotName(room: RoomRecord): string {
-  const used = new Set(room.seats.filter(Boolean).map((s) => s!.name))
-  const available = BOT_NAMES.filter((n) => !used.has(`${n} (Bot)`))
-  const chosen = available.length > 0 ? available[0] : BOT_NAMES[0]
-  return `${chosen} (Bot)`
+  const used = new Set(room.seats.filter(Boolean).map((s) => s!.name.toLowerCase()))
+  const available = PLAYER_NAMES.filter((n) => !used.has(n.toLowerCase()))
+  if (available.length > 0) return available[0]
+  return `Guest ${room.seats.filter(Boolean).length + 1}`
 }
 
 export class RoomManager {
@@ -150,18 +164,16 @@ export class RoomManager {
     socketId: string
     name: string
     mode?: GameMode
-    targetRounds?: number
+    totalGames?: number
     fillWithBots?: boolean
   }): { room: RoomRecord; seat: SeatIndex; token: string } {
-    // Leave any previous room this socket was in
     this.detachSocket(params.socketId)
 
     const code = generateRoomCode(new Set(this.rooms.keys()))
     const token = randomUUID()
     const cleanName = sanitizeName(params.name)
     const mode: GameMode = params.mode === 'double_sir' ? 'double_sir' : 'single_sir'
-    const targetRounds =
-      params.targetRounds && [3, 5, 7].includes(params.targetRounds) ? params.targetRounds : 3
+    const totalGames = clampTotalGames(params.totalGames)
 
     const hostSeat: SeatRecord = {
       seat: 0,
@@ -176,31 +188,36 @@ export class RoomManager {
     const room: RoomRecord = {
       code,
       mode,
-      targetRounds,
+      totalGames,
       phase: 'lobby',
       hostSeat: 0,
       seats: [hostSeat, null, null, null],
       remainingDeck: [],
-      roundNumber: 0,
+      gameNumber: 0,
       dealerSeat: 0,
       trumpCallerSeat: 1,
+      lastTrumpCallerByTeam: [null, null],
       trumpSuit: null,
       currentTurnSeat: null,
-      trickNumber: 0,
-      trickLeaderSeat: null,
-      currentTrick: [],
+      handNumber: 0,
+      handLeaderSeat: null,
+      currentHand: [],
       pendingPileCount: 0,
       lastStreakTeam: null,
-      tricksWon: [0, 0],
-      scores: [0, 0],
-      lastTrick: null,
-      roundSummary: null,
+      handsWon: [0, 0],
+      gamesWon: [0, 0],
+      courts: [0, 0],
+      lastHand: null,
+      gameSummary: null,
       matchWinnerTeam: null,
+      matchTied: false,
+      dealBatchCounter: 0,
+      dealBatch: null,
       messages: [],
       turnDeadline: null,
       lastActivityAt: Date.now(),
       timer: null,
-      trickTimer: null,
+      phaseTimer: null,
     }
 
     this.rooms.set(code, room)
@@ -209,7 +226,7 @@ export class RoomManager {
 
     if (params.fillWithBots) {
       this.fillBotsInternal(room)
-      this.startRound(room)
+      this.startGame(room, null)
     } else {
       this.broadcast(room)
     }
@@ -232,7 +249,7 @@ export class RoomManager {
     room.lastActivityAt = Date.now()
     const cleanName = sanitizeName(params.name)
 
-    // 1. Reconnect by existing playerToken
+    // 1. Reconnect by playerToken
     if (params.playerToken) {
       const existing = room.seats.find((s) => s && !s.isBot && s.token === params.playerToken)
       if (existing) {
@@ -271,7 +288,7 @@ export class RoomManager {
       return { ok: true, room, seat, token }
     }
 
-    // 3. In lobby, allow a human to replace a bot seat
+    // 3. In lobby, let a human replace a bot
     if (room.phase === 'lobby') {
       const botSeatIdx = room.seats.findIndex((s) => s?.isBot)
       if (botSeatIdx !== -1) {
@@ -313,13 +330,11 @@ export class RoomManager {
       this.addSystemMessage(room, `${player.name} left the table.`)
       this.reassignHostIfNeeded(room)
     } else {
-      // Mid-game: convert to bot if leaving intentionally so other players aren't stuck
-      const oldName = player.name
+      // Mid-game: keep the name clean and hand control over to bot silently
       player.isBot = true
       player.connected = true
       player.socketId = null
-      player.name = `${oldName.slice(0, 12)} (Bot)`
-      this.addSystemMessage(room, `${oldName} left; a bot took over.`)
+      this.addSystemMessage(room, `${player.name} left the table.`)
       this.reassignHostIfNeeded(room)
       this.scheduleNextActionIfNeeded(room)
     }
@@ -444,7 +459,7 @@ export class RoomManager {
 
   updateSettings(
     socketId: string,
-    payload: { mode?: GameMode; targetRounds?: number },
+    payload: { mode?: GameMode; totalGames?: number },
   ): { ok: boolean; error?: string } {
     const ctx = this.requireHostInLobby(socketId)
     if (!ctx.ok) return ctx
@@ -453,8 +468,8 @@ export class RoomManager {
     if (payload.mode === 'single_sir' || payload.mode === 'double_sir') {
       room.mode = payload.mode
     }
-    if (payload.targetRounds && [3, 5, 7].includes(payload.targetRounds)) {
-      room.targetRounds = payload.targetRounds
+    if (payload.totalGames !== undefined) {
+      room.totalGames = clampTotalGames(payload.totalGames)
     }
     room.lastActivityAt = Date.now()
     this.broadcast(room)
@@ -476,7 +491,6 @@ export class RoomManager {
       return { ok: false, error: 'Seat is occupied by another player.' }
     }
 
-    // Swap positions (works for both empty seats and bot seats)
     room.seats[targetSeat] = { ...me, seat: targetSeat }
     room.seats[membership.seat] = other ? { ...other, seat: membership.seat } : null
     if (room.hostSeat === membership.seat) {
@@ -488,19 +502,21 @@ export class RoomManager {
     return { ok: true }
   }
 
-  startGame(socketId: string): { ok: boolean; error?: string } {
+  startMatch(socketId: string): { ok: boolean; error?: string } {
     const ctx = this.requireHostInLobby(socketId)
     if (!ctx.ok) return ctx
     const { room } = ctx
 
     if (room.seats.some((s) => s === null)) {
-      return { ok: false, error: 'Need 4 players (or fill empty seats with bots) to start.' }
+      return { ok: false, error: 'Need 4 players to start.' }
     }
-    room.scores = [0, 0]
-    room.roundNumber = 0
-    room.dealerSeat = 0
+    room.gamesWon = [0, 0]
+    room.courts = [0, 0]
+    room.gameNumber = 0
+    room.lastTrumpCallerByTeam = [null, null]
     room.matchWinnerTeam = null
-    this.startRound(room)
+    room.matchTied = false
+    this.startGame(room, null)
     return { ok: true }
   }
 
@@ -520,15 +536,15 @@ export class RoomManager {
     return this.applyCardPlay(room, membership.seat, cardId)
   }
 
-  nextRound(socketId: string): { ok: boolean; error?: string } {
+  nextGame(socketId: string): { ok: boolean; error?: string } {
     const membership = this.socketToMembership.get(socketId)
     if (!membership) return { ok: false, error: 'Not in a room.' }
     const room = this.rooms.get(membership.roomCode)
     if (!room) return { ok: false, error: 'Room not found.' }
-    if (room.phase !== 'round_end') return { ok: false, error: 'Round is not finished.' }
+    if (room.phase !== 'game_end') return { ok: false, error: 'Game is not finished.' }
 
-    room.dealerSeat = nextSeat(room.dealerSeat)
-    this.startRound(room)
+    const previousWinnerTeam = room.gameSummary?.winnerTeam ?? null
+    this.startGame(room, previousWinnerTeam)
     return { ok: true }
   }
 
@@ -539,11 +555,14 @@ export class RoomManager {
     if (!room) return { ok: false, error: 'Room not found.' }
     if (room.phase !== 'match_end') return { ok: false, error: 'Match is not finished.' }
 
-    room.scores = [0, 0]
-    room.roundNumber = 0
-    room.dealerSeat = nextSeat(room.dealerSeat)
+    const previousWinnerTeam = room.matchWinnerTeam
+    room.gamesWon = [0, 0]
+    room.courts = [0, 0]
+    room.gameNumber = 0
+    room.lastTrumpCallerByTeam = [null, null]
     room.matchWinnerTeam = null
-    this.startRound(room)
+    room.matchTied = false
+    this.startGame(room, previousWinnerTeam)
     return { ok: true }
   }
 
@@ -578,23 +597,52 @@ export class RoomManager {
     return { ok: true }
   }
 
-  // ---- Core game state transitions ----
+  // ---- Core game flow ----
 
-  startRound(room: RoomRecord): void {
+  private chooseTrumpCallerSeat(room: RoomRecord, previousWinnerTeam: TeamIndex | null): SeatIndex {
+    // First game (or tie): randomly pick any of the 4 players
+    if (previousWinnerTeam === null) {
+      const randomSeat = Math.floor(this.rng() * 4) as SeatIndex
+      room.lastTrumpCallerByTeam[getTeam(randomSeat)] = randomSeat
+      return randomSeat
+    }
+
+    // Winning team picks trump next game
+    const candidates: SeatIndex[] = [
+      previousWinnerTeam as SeatIndex,
+      (previousWinnerTeam + 2) as SeatIndex,
+    ]
+    const humanCandidates = candidates.filter((idx) => {
+      const p = room.seats[idx]
+      return p && !p.isBot
+    })
+    const pool = humanCandidates.length > 0 ? humanCandidates : candidates
+    const lastCaller = room.lastTrumpCallerByTeam[previousWinnerTeam]
+    const chosen =
+      pool.length === 1
+        ? pool[0]
+        : (pool.find((s) => s !== lastCaller) ?? pool[0])
+
+    room.lastTrumpCallerByTeam[previousWinnerTeam] = chosen
+    return chosen
+  }
+
+  startGame(room: RoomRecord, previousWinnerTeam: TeamIndex | null): void {
     this.clearTimers(room)
-    room.roundNumber += 1
-    room.trumpCallerSeat = nextSeat(room.dealerSeat)
+    room.gameNumber += 1
+    room.trumpCallerSeat = this.chooseTrumpCallerSeat(room, previousWinnerTeam)
+    room.dealerSeat = prevSeat(room.trumpCallerSeat)
     room.trumpSuit = null
-    room.currentTurnSeat = room.trumpCallerSeat
-    room.trickNumber = 1
-    room.trickLeaderSeat = room.trumpCallerSeat
-    room.currentTrick = []
+    room.currentTurnSeat = null
+    room.handNumber = 1
+    room.handLeaderSeat = room.trumpCallerSeat
+    room.currentHand = []
     room.pendingPileCount = 0
     room.lastStreakTeam = null
-    room.tricksWon = [0, 0]
-    room.lastTrick = null
-    room.roundSummary = null
-    room.phase = 'selecting_trump'
+    room.handsWon = [0, 0]
+    room.lastHand = null
+    room.gameSummary = null
+    room.turnDeadline = null
     room.lastActivityAt = Date.now()
 
     const deck = shuffleDeck(createDeck(), this.rng)
@@ -602,18 +650,41 @@ export class RoomManager {
     for (let i = 0; i < 4; i++) {
       const seatIdx = ((room.trumpCallerSeat + i) % 4) as SeatIndex
       const player = room.seats[seatIdx]
-      if (!player) throw new Error('Cannot start round without 4 seated players')
+      if (!player) throw new Error('Cannot start game without 4 seated players')
       player.hand = sortHand(deck.splice(0, 5), null)
     }
     room.remainingDeck = deck
 
+    const dealMs = this.fastTimers ? 10 : DEAL_INITIAL_MS
+    room.dealBatchCounter += 1
+    room.dealBatch = {
+      id: room.dealBatchCounter,
+      stage: 'initial',
+      cardsPerPlayer: 5,
+      startSeat: room.trumpCallerSeat,
+      shuffle: true,
+      durationMs: dealMs,
+    }
+    room.phase = 'dealing_initial'
+
     const caller = room.seats[room.trumpCallerSeat]!
     this.addSystemMessage(
       room,
-      `Round ${room.roundNumber}: ${caller.name} is selecting trump (Rang).`,
+      previousWinnerTeam === null
+        ? `Game ${room.gameNumber}: ${caller.name} was chosen to pick trump.`
+        : `Game ${room.gameNumber}: ${caller.name} picks trump for the winning team.`,
     )
-    this.scheduleNextActionIfNeeded(room)
     this.broadcast(room)
+
+    room.phaseTimer = setTimeout(() => {
+      room.phaseTimer = null
+      if (room.phase !== 'dealing_initial') return
+      room.phase = 'selecting_trump'
+      room.currentTurnSeat = room.trumpCallerSeat
+      room.dealBatch = null
+      this.scheduleNextActionIfNeeded(room)
+      this.broadcast(room)
+    }, dealMs)
   }
 
   applyTrumpSelection(
@@ -633,29 +704,75 @@ export class RoomManager {
 
     this.clearTimers(room)
     room.trumpSuit = suit
+    room.currentTurnSeat = null
+    room.turnDeadline = null
     room.lastActivityAt = Date.now()
-
-    // Deal remaining 8 cards to each player
-    for (let i = 0; i < 4; i++) {
-      const seatIdx = ((room.trumpCallerSeat + i) % 4) as SeatIndex
-      const player = room.seats[seatIdx]!
-      const more = room.remainingDeck.splice(0, 8)
-      player.hand = sortHand([...player.hand, ...more], suit)
-    }
-
-    room.phase = 'playing'
-    room.currentTurnSeat = room.trumpCallerSeat
-    room.trickLeaderSeat = room.trumpCallerSeat
-    room.trickNumber = 1
-    room.currentTrick = []
 
     const caller = room.seats[seat]!
     this.addSystemMessage(
       room,
-      `${caller.name} chose ${SUIT_SYMBOLS[suit]} ${SUIT_NAMES[suit]} as trump!`,
+      `${caller.name} chose ${SUIT_SYMBOLS[suit]} ${SUIT_NAMES[suit]} as trump.`,
     )
-    this.scheduleNextActionIfNeeded(room)
+
+    // Batch 1: deal 4 cards each (5 -> 9)
+    for (let i = 0; i < 4; i++) {
+      const seatIdx = ((room.trumpCallerSeat + i) % 4) as SeatIndex
+      const player = room.seats[seatIdx]!
+      const more = room.remainingDeck.splice(0, 4)
+      player.hand = sortHand([...player.hand, ...more], suit)
+    }
+
+    const batchMs = this.fastTimers ? 10 : DEAL_BATCH_MS
+    room.dealBatchCounter += 1
+    room.dealBatch = {
+      id: room.dealBatchCounter,
+      stage: 'second',
+      cardsPerPlayer: 4,
+      startSeat: room.trumpCallerSeat,
+      shuffle: false,
+      durationMs: batchMs,
+    }
+    room.phase = 'dealing_second'
     this.broadcast(room)
+
+    room.phaseTimer = setTimeout(() => {
+      room.phaseTimer = null
+      if (room.phase !== 'dealing_second') return
+
+      // Batch 2: deal final 4 cards each (9 -> 13)
+      for (let i = 0; i < 4; i++) {
+        const seatIdx = ((room.trumpCallerSeat + i) % 4) as SeatIndex
+        const player = room.seats[seatIdx]!
+        const more = room.remainingDeck.splice(0, 4)
+        player.hand = sortHand([...player.hand, ...more], suit)
+      }
+
+      room.dealBatchCounter += 1
+      room.dealBatch = {
+        id: room.dealBatchCounter,
+        stage: 'third',
+        cardsPerPlayer: 4,
+        startSeat: room.trumpCallerSeat,
+        shuffle: false,
+        durationMs: batchMs,
+      }
+      room.phase = 'dealing_third'
+      this.broadcast(room)
+
+      room.phaseTimer = setTimeout(() => {
+        room.phaseTimer = null
+        if (room.phase !== 'dealing_third') return
+        room.dealBatch = null
+        room.phase = 'playing'
+        room.currentTurnSeat = room.trumpCallerSeat
+        room.handLeaderSeat = room.trumpCallerSeat
+        room.handNumber = 1
+        room.currentHand = []
+        this.scheduleNextActionIfNeeded(room)
+        this.broadcast(room)
+      }, batchMs)
+    }, batchMs)
+
     return { ok: true }
   }
 
@@ -673,43 +790,43 @@ export class RoomManager {
     const player = room.seats[seat]
     if (!player) return { ok: false, error: 'Seat not found.' }
 
-    const card = isValidPlay(player.hand, room.currentTrick, cardId)
+    const card = isValidPlay(player.hand, room.currentHand, cardId)
     if (!card) {
-      return { ok: false, error: 'Invalid card. You must follow the led suit.' }
+      return { ok: false, error: 'Must follow the led suit.' }
     }
 
     this.clearTimers(room)
     room.lastActivityAt = Date.now()
     player.hand = player.hand.filter((c) => c.id !== card.id)
-    room.currentTrick.push({ seat, card })
+    room.currentHand.push({ seat, card })
 
-    if (room.currentTrick.length < 4) {
+    if (room.currentHand.length < 4) {
       room.currentTurnSeat = nextSeat(seat)
       this.scheduleNextActionIfNeeded(room)
       this.broadcast(room)
       return { ok: true }
     }
 
-    // Complete trick (4 cards played)
-    const winnerPlay = determineTrickWinner(room.currentTrick, room.trumpSuit)
+    // Complete hand (4 cards played)
+    const winnerPlay = determineHandWinner(room.currentHand, room.trumpSuit)
     const winningTeam = getTeam(winnerPlay.seat)
-    const resolution = applyTrickScoring({
+    const resolution = applyHandScoring({
       mode: room.mode,
-      trickNumber: room.trickNumber,
+      handNumber: room.handNumber,
       winningTeam,
-      tricksWon: room.tricksWon,
+      handsWon: room.handsWon,
       pendingPileCount: room.pendingPileCount,
       lastStreakTeam: room.lastStreakTeam,
     })
 
-    room.tricksWon = resolution.newTricksWon
+    room.handsWon = resolution.newHandsWon
     room.pendingPileCount = resolution.newPendingPileCount
     room.lastStreakTeam = resolution.newLastStreakTeam
 
-    room.lastTrick = {
-      trickNumber: room.trickNumber,
-      leader: room.trickLeaderSeat ?? room.currentTrick[0].seat,
-      cards: [...room.currentTrick],
+    room.lastHand = {
+      handNumber: room.handNumber,
+      leader: room.handLeaderSeat ?? room.currentHand[0].seat,
+      cards: [...room.currentHand],
       winner: winnerPlay.seat,
       winningTeam,
       awardedTo: resolution.awardedTo,
@@ -721,68 +838,80 @@ export class RoomManager {
       if (resolution.awardedTo !== null) {
         this.addSystemMessage(
           room,
-          `${winnerName} swept ${resolution.awardedCount} trick${resolution.awardedCount === 1 ? '' : 's'}!`,
+          `${winnerName} swept ${resolution.awardedCount} hand${resolution.awardedCount === 1 ? '' : 's'}.`,
         )
       } else {
         this.addSystemMessage(
           room,
-          `${winnerName} took the trick (pending pile: ${room.pendingPileCount}).`,
+          `${winnerName} won the hand (pile: ${room.pendingPileCount}).`,
         )
       }
     }
 
-    room.phase = 'trick_end'
+    room.phase = 'hand_end'
     room.currentTurnSeat = null
     room.turnDeadline = null
     this.broadcast(room)
 
-    const delay = this.fastTimers ? 10 : TRICK_END_DELAY_MS
-    room.trickTimer = setTimeout(() => {
-      this.advanceAfterTrick(room, winnerPlay.seat)
+    const delay = this.fastTimers ? 10 : HAND_END_DELAY_MS
+    room.phaseTimer = setTimeout(() => {
+      this.advanceAfterHand(room, winnerPlay.seat)
     }, delay)
 
     return { ok: true }
   }
 
-  private advanceAfterTrick(room: RoomRecord, winnerSeat: SeatIndex): void {
-    room.trickTimer = null
-    if (room.phase !== 'trick_end') return
+  private advanceAfterHand(room: RoomRecord, winnerSeat: SeatIndex): void {
+    room.phaseTimer = null
+    if (room.phase !== 'hand_end') return
 
-    if (isRoundComplete(room.tricksWon, room.trickNumber)) {
-      const summary = computeRoundResult({
-        roundNumber: room.roundNumber,
+    if (isGameComplete(room.handsWon, room.handNumber)) {
+      const summary = computeGameResult({
+        gameNumber: room.gameNumber,
         trumpSuit: room.trumpSuit!,
         trumpCaller: room.trumpCallerSeat,
-        tricksWon: room.tricksWon,
+        handsWon: room.handsWon,
+        courtsBefore: room.courts,
       })
-      room.roundSummary = summary
-      room.scores[0] += summary.pointsAwarded[0]
-      room.scores[1] += summary.pointsAwarded[1]
-      room.currentTrick = []
+      room.gameSummary = summary
+      room.gamesWon[summary.winnerTeam] += 1
+      room.courts = summary.courtsTotal
+      room.currentHand = []
       room.currentTurnSeat = null
       room.turnDeadline = null
 
-      if (room.scores[0] >= room.targetRounds || room.scores[1] >= room.targetRounds) {
+      const playedGames = room.gamesWon[0] + room.gamesWon[1]
+      if (playedGames >= room.totalGames) {
         room.phase = 'match_end'
-        room.matchWinnerTeam = room.scores[0] >= room.scores[1] ? 0 : 1
-        this.addSystemMessage(
-          room,
-          `Match complete! Team ${room.matchWinnerTeam === 0 ? 'A' : 'B'} wins ${room.scores[room.matchWinnerTeam]}-${room.scores[room.matchWinnerTeam === 0 ? 1 : 0]}!`,
-        )
+        if (room.gamesWon[0] === room.gamesWon[1]) {
+          room.matchTied = true
+          room.matchWinnerTeam = null
+          this.addSystemMessage(
+            room,
+            `Series tied ${room.gamesWon[0]}–${room.gamesWon[1]}.`,
+          )
+        } else {
+          room.matchTied = false
+          room.matchWinnerTeam = room.gamesWon[0] > room.gamesWon[1] ? 0 : 1
+          this.addSystemMessage(
+            room,
+            `Team ${room.matchWinnerTeam === 0 ? 'A' : 'B'} wins the series ${room.gamesWon[room.matchWinnerTeam]}–${room.gamesWon[room.matchWinnerTeam === 0 ? 1 : 0]}.`,
+          )
+        }
       } else {
-        room.phase = 'round_end'
+        room.phase = 'game_end'
         this.addSystemMessage(
           room,
-          `Round ${room.roundNumber} complete: Team ${summary.winnerTeam === 0 ? 'A' : 'B'} won ${summary.tricksWon[summary.winnerTeam]}-${summary.tricksWon[summary.winnerTeam === 0 ? 1 : 0]}${summary.isFullSweep ? ' (COURT! +2 pts)' : ''}.`,
+          `Game ${room.gameNumber}: Team ${summary.winnerTeam === 0 ? 'A' : 'B'} won ${summary.handsWon[summary.winnerTeam]}–${summary.handsWon[summary.winnerTeam === 0 ? 1 : 0]} hands${summary.isFullSweep ? ' (Court!)' : ''}.`,
         )
       }
       this.broadcast(room)
       return
     }
 
-    room.trickNumber += 1
-    room.currentTrick = []
-    room.trickLeaderSeat = winnerSeat
+    room.handNumber += 1
+    room.currentHand = []
+    room.handLeaderSeat = winnerSeat
     room.currentTurnSeat = winnerSeat
     room.phase = 'playing'
     this.scheduleNextActionIfNeeded(room)
@@ -812,7 +941,7 @@ export class RoomManager {
         room.timer = setTimeout(() => {
           if (room.phase === 'selecting_trump' && room.currentTurnSeat === actor.seat) {
             const suit = chooseBotTrump(actor.hand)
-            this.addSystemMessage(room, `${actor.name} timed out — auto-selected trump.`)
+            this.addSystemMessage(room, `${actor.name} auto-selected trump.`)
             this.applyTrumpSelection(room, actor.seat, suit)
           }
         }, TURN_TIMEOUT_MS)
@@ -826,7 +955,7 @@ export class RoomManager {
         room.timer = setTimeout(() => {
           const chosen = chooseBotCard({
             hand: actor.hand,
-            currentTrick: room.currentTrick,
+            currentHand: room.currentHand,
             trumpSuit: room.trumpSuit!,
             mySeat: actor.seat,
           })
@@ -838,11 +967,11 @@ export class RoomManager {
           if (room.phase === 'playing' && room.currentTurnSeat === actor.seat && room.trumpSuit) {
             const chosen = chooseBotCard({
               hand: actor.hand,
-              currentTrick: room.currentTrick,
+              currentHand: room.currentHand,
               trumpSuit: room.trumpSuit,
               mySeat: actor.seat,
             })
-            this.addSystemMessage(room, `${actor.name} timed out — played ${chosen.rank}${SUIT_SYMBOLS[chosen.suit]}.`)
+            this.addSystemMessage(room, `${actor.name} played ${chosen.rank}${SUIT_SYMBOLS[chosen.suit]}.`)
             this.applyCardPlay(room, actor.seat, chosen.id)
           }
         }, TURN_TIMEOUT_MS)
@@ -855,9 +984,9 @@ export class RoomManager {
       clearTimeout(room.timer)
       room.timer = null
     }
-    if (room.trickTimer) {
-      clearTimeout(room.trickTimer)
-      room.trickTimer = null
+    if (room.phaseTimer) {
+      clearTimeout(room.phaseTimer)
+      room.phaseTimer = null
     }
   }
 
@@ -869,10 +998,10 @@ export class RoomManager {
     const room = this.rooms.get(membership.roomCode)
     if (!room) return { ok: false, error: 'Room not found.' }
     if (room.hostSeat !== membership.seat) {
-      return { ok: false, error: 'Only the room host can do that.' }
+      return { ok: false, error: 'Only the host can do that.' }
     }
     if (room.phase !== 'lobby') {
-      return { ok: false, error: 'Room settings are locked while playing.' }
+      return { ok: false, error: 'Settings are locked while playing.' }
     }
     return { ok: true, room }
   }
@@ -916,35 +1045,38 @@ export class RoomManager {
     const canPlay =
       viewer !== null && room.phase === 'playing' && room.currentTurnSeat === viewerSeat
     const legalCardIds = canPlay
-      ? getLegalCards(hand, room.currentTrick).map((c) => c.id)
+      ? getLegalCards(hand, room.currentHand).map((c) => c.id)
       : []
 
     return {
       roomCode: room.code,
       mode: room.mode,
-      targetRounds: room.targetRounds,
+      totalGames: room.totalGames,
       phase: room.phase,
       mySeat: viewerSeat,
       hostSeat: room.hostSeat,
       players,
-      roundNumber: room.roundNumber,
+      gameNumber: room.gameNumber,
       dealerSeat: room.dealerSeat,
       trumpCallerSeat: room.trumpCallerSeat,
       trumpSuit: room.trumpSuit,
       currentTurnSeat: room.currentTurnSeat,
-      trickNumber: room.trickNumber,
-      trickLeaderSeat: room.trickLeaderSeat,
-      currentTrick: [...room.currentTrick],
+      handNumber: room.handNumber,
+      handLeaderSeat: room.handLeaderSeat,
+      currentHand: [...room.currentHand],
       pendingPileCount: room.pendingPileCount,
       lastStreakTeam: room.lastStreakTeam,
-      tricksWon: [room.tricksWon[0], room.tricksWon[1]],
-      scores: [room.scores[0], room.scores[1]],
+      handsWon: [room.handsWon[0], room.handsWon[1]],
+      gamesWon: [room.gamesWon[0], room.gamesWon[1]],
+      courts: [room.courts[0], room.courts[1]],
       hand,
       handCounts,
       legalCardIds,
-      lastTrick: room.lastTrick,
-      roundSummary: room.roundSummary,
+      lastHand: room.lastHand,
+      gameSummary: room.gameSummary,
       matchWinnerTeam: room.matchWinnerTeam,
+      matchTied: room.matchTied,
+      dealBatch: room.dealBatch,
       messages: [...room.messages],
       turnDeadline: room.turnDeadline,
     }

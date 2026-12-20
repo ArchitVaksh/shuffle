@@ -34,7 +34,6 @@ const rooms = new RoomManager({
   },
 })
 
-// Periodically clean up abandoned rooms
 setInterval(() => {
   rooms.cleanupIdleRooms()
 }, 1000 * 60 * 5).unref()
@@ -46,7 +45,7 @@ io.on('connection', (socket) => {
         socketId: socket.id,
         name: payload.name ?? 'Player',
         mode: payload.mode,
-        targetRounds: payload.targetRounds,
+        totalGames: payload.totalGames,
         fillWithBots: payload.fillWithBots,
       })
       ack?.({ ok: true, roomCode: room.code, seat, playerToken: token })
@@ -100,7 +99,7 @@ io.on('connection', (socket) => {
   })
 
   socket.on('game:start', (ack) => {
-    ack?.(rooms.startGame(socket.id))
+    ack?.(rooms.startMatch(socket.id))
   })
 
   socket.on('game:select_trump', (payload, ack) => {
@@ -111,8 +110,8 @@ io.on('connection', (socket) => {
     ack?.(rooms.playCard(socket.id, payload.cardId))
   })
 
-  socket.on('game:next_round', (ack) => {
-    ack?.(rooms.nextRound(socket.id))
+  socket.on('game:next_game', (ack) => {
+    ack?.(rooms.nextGame(socket.id))
   })
 
   socket.on('game:rematch', (ack) => {
@@ -128,7 +127,6 @@ io.on('connection', (socket) => {
   })
 })
 
-// Serve built client in production (handles both tsx src/index.ts and node dist/server/src/index.js)
 const candidateClientDists = [
   path.resolve(__dirname, '../../client/dist'),
   path.resolve(__dirname, '../../../client/dist'),
