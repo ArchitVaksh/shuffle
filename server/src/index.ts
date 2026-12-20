@@ -131,8 +131,10 @@ io.on('connection', (socket) => {
 })
 
 const candidateClientDists = [
-  path.resolve(__dirname, '../../client/dist'),
+  path.resolve(process.cwd(), 'client/dist'),
+  path.resolve(__dirname, '../../../../client/dist'),
   path.resolve(__dirname, '../../../client/dist'),
+  path.resolve(__dirname, '../../client/dist'),
 ]
 const clientDist = candidateClientDists.find((dir) => existsSync(dir))
 if (clientDist) {
