@@ -44,7 +44,6 @@ io.on('connection', (socket) => {
       const { room, seat, token } = rooms.createRoom({
         socketId: socket.id,
         name: payload.name ?? 'Player',
-        mode: payload.mode,
         totalGames: payload.totalGames,
         fillWithBots: payload.fillWithBots,
       })

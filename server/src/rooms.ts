@@ -2,7 +2,6 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import {
   SUIT_NAMES,
   SUIT_SYMBOLS,
-  applyHandScoring,
   chooseBotCard,
   chooseBotTrump,
   computeGameResult,
@@ -12,7 +11,6 @@ import {
   getTeam,
   isGameComplete,
   isValidPlay,
-  nextSeat,
   prevSeat,
   shuffleDeck,
   sortHand,
@@ -22,7 +20,6 @@ import type {
   ChatMessage,
   ClientGameState,
   DealBatch,
-  GameMode,
   GamePhase,
   GameSummary,
   HandSummary,
@@ -56,7 +53,6 @@ export interface SeatRecord {
 
 export interface RoomRecord {
   code: string
-  mode: GameMode
   totalGames: number
   phase: GamePhase
   hostSeat: SeatIndex
@@ -71,8 +67,6 @@ export interface RoomRecord {
   handNumber: number
   handLeaderSeat: SeatIndex | null
   currentHand: PlayedCard[]
-  pendingPileCount: number
-  lastStreakTeam: TeamIndex | null
   handsWon: [number, number]
   gamesWon: [number, number]
   courts: [number, number]
@@ -163,7 +157,6 @@ export class RoomManager {
   createRoom(params: {
     socketId: string
     name: string
-    mode?: GameMode
     totalGames?: number
     fillWithBots?: boolean
   }): { room: RoomRecord; seat: SeatIndex; token: string } {
@@ -172,7 +165,6 @@ export class RoomManager {
     const code = generateRoomCode(new Set(this.rooms.keys()))
     const token = randomUUID()
     const cleanName = sanitizeName(params.name)
-    const mode: GameMode = params.mode === 'double_sir' ? 'double_sir' : 'single_sir'
     const totalGames = clampTotalGames(params.totalGames)
 
     const hostSeat: SeatRecord = {
@@ -187,7 +179,6 @@ export class RoomManager {
 
     const room: RoomRecord = {
       code,
-      mode,
       totalGames,
       phase: 'lobby',
       hostSeat: 0,
@@ -202,8 +193,6 @@ export class RoomManager {
       handNumber: 0,
       handLeaderSeat: null,
       currentHand: [],
-      pendingPileCount: 0,
-      lastStreakTeam: null,
       handsWon: [0, 0],
       gamesWon: [0, 0],
       courts: [0, 0],
@@ -459,15 +448,12 @@ export class RoomManager {
 
   updateSettings(
     socketId: string,
-    payload: { mode?: GameMode; totalGames?: number },
+    payload: { totalGames?: number },
   ): { ok: boolean; error?: string } {
     const ctx = this.requireHostInLobby(socketId)
     if (!ctx.ok) return ctx
     const { room } = ctx
 
-    if (payload.mode === 'single_sir' || payload.mode === 'double_sir') {
-      room.mode = payload.mode
-    }
     if (payload.totalGames !== undefined) {
       room.totalGames = clampTotalGames(payload.totalGames)
     }
@@ -637,8 +623,6 @@ export class RoomManager {
     room.handNumber = 1
     room.handLeaderSeat = room.trumpCallerSeat
     room.currentHand = []
-    room.pendingPileCount = 0
-    room.lastStreakTeam = null
     room.handsWon = [0, 0]
     room.lastHand = null
     room.gameSummary = null
@@ -801,7 +785,7 @@ export class RoomManager {
     room.currentHand.push({ seat, card })
 
     if (room.currentHand.length < 4) {
-      room.currentTurnSeat = nextSeat(seat)
+      room.currentTurnSeat = ((seat + 1) % 4) as SeatIndex
       this.scheduleNextActionIfNeeded(room)
       this.broadcast(room)
       return { ok: true }
@@ -810,18 +794,7 @@ export class RoomManager {
     // Complete hand (4 cards played)
     const winnerPlay = determineHandWinner(room.currentHand, room.trumpSuit)
     const winningTeam = getTeam(winnerPlay.seat)
-    const resolution = applyHandScoring({
-      mode: room.mode,
-      handNumber: room.handNumber,
-      winningTeam,
-      handsWon: room.handsWon,
-      pendingPileCount: room.pendingPileCount,
-      lastStreakTeam: room.lastStreakTeam,
-    })
-
-    room.handsWon = resolution.newHandsWon
-    room.pendingPileCount = resolution.newPendingPileCount
-    room.lastStreakTeam = resolution.newLastStreakTeam
+    room.handsWon[winningTeam] += 1
 
     room.lastHand = {
       handNumber: room.handNumber,
@@ -829,23 +802,6 @@ export class RoomManager {
       cards: [...room.currentHand],
       winner: winnerPlay.seat,
       winningTeam,
-      awardedTo: resolution.awardedTo,
-      awardedCount: resolution.awardedCount,
-    }
-
-    const winnerName = room.seats[winnerPlay.seat]?.name ?? 'Player'
-    if (room.mode === 'double_sir') {
-      if (resolution.awardedTo !== null) {
-        this.addSystemMessage(
-          room,
-          `${winnerName} swept ${resolution.awardedCount} hand${resolution.awardedCount === 1 ? '' : 's'}.`,
-        )
-      } else {
-        this.addSystemMessage(
-          room,
-          `${winnerName} won the hand (pile: ${room.pendingPileCount}).`,
-        )
-      }
     }
 
     room.phase = 'hand_end'
@@ -1050,7 +1006,6 @@ export class RoomManager {
 
     return {
       roomCode: room.code,
-      mode: room.mode,
       totalGames: room.totalGames,
       phase: room.phase,
       mySeat: viewerSeat,
@@ -1064,8 +1019,6 @@ export class RoomManager {
       handNumber: room.handNumber,
       handLeaderSeat: room.handLeaderSeat,
       currentHand: [...room.currentHand],
-      pendingPileCount: room.pendingPileCount,
-      lastStreakTeam: room.lastStreakTeam,
       handsWon: [room.handsWon[0], room.handsWon[1]],
       gamesWon: [room.gamesWon[0], room.gamesWon[1]],
       courts: [room.courts[0], room.courts[1]],

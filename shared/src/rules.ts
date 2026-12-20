@@ -1,7 +1,6 @@
 import { RANK_VALUES } from './types.js'
 import type {
   Card,
-  GameMode,
   GameSummary,
   PlayedCard,
   SeatIndex,
@@ -82,67 +81,6 @@ export function determineHandWinner(
   }
 
   return best
-}
-
-export interface HandResolution {
-  newHandsWon: [number, number]
-  newPendingPileCount: number
-  newLastStreakTeam: TeamIndex | null
-  awardedTo: TeamIndex | null
-  awardedCount: number
-}
-
-/**
- * Apply hand scoring for Single Sir or Double Sir mode.
- * - Single Sir: every hand immediately counts for the winning team.
- * - Double Sir: winning team puts hand into pending pile; if they also won the
- *   previous pending hand (2 consecutive hands), OR it's hand #13, they sweep
- *   all accumulated hands in the pile.
- */
-export function applyHandScoring(params: {
-  mode: GameMode
-  handNumber: number
-  winningTeam: TeamIndex
-  handsWon: [number, number]
-  pendingPileCount: number
-  lastStreakTeam: TeamIndex | null
-}): HandResolution {
-  const { mode, handNumber, winningTeam, pendingPileCount, lastStreakTeam } = params
-  const newHandsWon: [number, number] = [params.handsWon[0], params.handsWon[1]]
-
-  if (mode === 'single_sir') {
-    newHandsWon[winningTeam] += 1
-    return {
-      newHandsWon,
-      newPendingPileCount: 0,
-      newLastStreakTeam: null,
-      awardedTo: winningTeam,
-      awardedCount: 1,
-    }
-  }
-
-  const totalPile = pendingPileCount + 1
-  const isConsecutive = lastStreakTeam === winningTeam
-  const isLastHand = handNumber === 13
-
-  if (isConsecutive || isLastHand) {
-    newHandsWon[winningTeam] += totalPile
-    return {
-      newHandsWon,
-      newPendingPileCount: 0,
-      newLastStreakTeam: null,
-      awardedTo: winningTeam,
-      awardedCount: totalPile,
-    }
-  }
-
-  return {
-    newHandsWon,
-    newPendingPileCount: totalPile,
-    newLastStreakTeam: winningTeam,
-    awardedTo: null,
-    awardedCount: 0,
-  }
 }
 
 export function isGameComplete(handsWon: [number, number], handNumber: number): boolean {

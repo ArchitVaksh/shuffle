@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { ClientGameState, GameMode, SeatIndex } from '@shared/index.js'
+import type { ClientGameState, SeatIndex } from '@shared/index.js'
 import { CheckIcon, CopyIcon } from './Icons.tsx'
 
 const GAME_PRESETS = [1, 3, 5, 7]
@@ -12,7 +12,6 @@ interface HomeLobbyProps {
   busy: boolean
   onCreateRoom: (params: {
     name: string
-    mode: GameMode
     totalGames: number
     fillWithBots: boolean
   }) => void
@@ -30,7 +29,6 @@ export function HomeLobby({
 }: HomeLobbyProps) {
   const [name, setName] = useState(initialName || '')
   const [roomCode, setRoomCode] = useState(initialRoomCode || '')
-  const [mode, setMode] = useState<GameMode>('single_sir')
   const [totalGames, setTotalGames] = useState(3)
 
   const trimmedName = name.trim() || 'Player'
@@ -73,26 +71,6 @@ export function HomeLobby({
 
         <div className="lobby-split">
           <section className="lobby-panel">
-            <div className="field-group">
-              <span className="field-label">Mode</span>
-              <div className="segmented">
-                <button
-                  type="button"
-                  className={mode === 'single_sir' ? 'seg-btn active' : 'seg-btn'}
-                  onClick={() => setMode('single_sir')}
-                >
-                  Single Sir
-                </button>
-                <button
-                  type="button"
-                  className={mode === 'double_sir' ? 'seg-btn active' : 'seg-btn'}
-                  onClick={() => setMode('double_sir')}
-                >
-                  Double Sir
-                </button>
-              </div>
-            </div>
-
             <div className="field-group">
               <span className="field-label">Games</span>
               <div className="games-picker">
@@ -138,7 +116,7 @@ export function HomeLobby({
                 className="btn btn--primary"
                 disabled={!connected || busy}
                 onClick={() =>
-                  onCreateRoom({ name: trimmedName, mode, totalGames, fillWithBots: true })
+                  onCreateRoom({ name: trimmedName, totalGames, fillWithBots: true })
                 }
               >
                 Play Now
@@ -148,7 +126,7 @@ export function HomeLobby({
                 className="btn btn--secondary"
                 disabled={!connected || busy}
                 onClick={() =>
-                  onCreateRoom({ name: trimmedName, mode, totalGames, fillWithBots: false })
+                  onCreateRoom({ name: trimmedName, totalGames, fillWithBots: false })
                 }
               >
                 Create Room
@@ -207,7 +185,7 @@ interface RoomLoungeProps {
   onRemoveBot: (seat: SeatIndex) => void
   onFillBots: () => void
   onSwapSeat: (seat: SeatIndex) => void
-  onUpdateSettings: (payload: { mode?: GameMode; totalGames?: number }) => void
+  onUpdateSettings: (payload: { totalGames?: number }) => void
   onStartGame: () => void
   onLeaveRoom: () => void
 }
@@ -354,28 +332,6 @@ export function RoomLounge({
         </div>
 
         <div className="lounge-settings">
-          <div className="setting-item">
-            <span className="field-label">Mode</span>
-            <div className="segmented">
-              <button
-                type="button"
-                disabled={!isHost}
-                className={state.mode === 'single_sir' ? 'seg-btn active' : 'seg-btn'}
-                onClick={() => onUpdateSettings({ mode: 'single_sir' })}
-              >
-                Single Sir
-              </button>
-              <button
-                type="button"
-                disabled={!isHost}
-                className={state.mode === 'double_sir' ? 'seg-btn active' : 'seg-btn'}
-                onClick={() => onUpdateSettings({ mode: 'double_sir' })}
-              >
-                Double Sir
-              </button>
-            </div>
-          </div>
-
           <div className="setting-item">
             <span className="field-label">Games</span>
             <div className="stepper stepper--wide">

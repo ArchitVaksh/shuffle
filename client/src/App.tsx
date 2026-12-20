@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ClientGameState, GameMode, SeatIndex, Suit } from '@shared/index.js'
+import type { ClientGameState, SeatIndex, Suit } from '@shared/index.js'
 import { unlockAudio } from './audio.ts'
 import { GameTable } from './components/GameTable.tsx'
 import { HomeLobby, RoomLounge } from './components/Lobby.tsx'
@@ -120,7 +120,6 @@ export default function App() {
 
   const handleCreateRoom = (params: {
     name: string
-    mode: GameMode
     totalGames: number
     fillWithBots: boolean
   }) => {
@@ -201,7 +200,7 @@ export default function App() {
     })
   }
 
-  const handleUpdateSettings = (payload: { mode?: GameMode; totalGames?: number }) => {
+  const handleUpdateSettings = (payload: { totalGames?: number }) => {
     socket.emit('room:update_settings', payload, (res) => {
       if (!res.ok && res.error) showError(res.error)
     })

@@ -310,12 +310,6 @@ export function GameTable({
           {/* Subtle top-left table metadata */}
           <div className="table-meta">
             <span>Hand {state.handNumber} of 13</span>
-            {state.mode === 'double_sir' && state.pendingPileCount > 0 && (
-              <>
-                <span className="dot">·</span>
-                <span className="pile-pill">Pile {state.pendingPileCount}</span>
-              </>
-            )}
           </div>
 
           {/* North (Partner), West, East seats */}
@@ -424,11 +418,7 @@ export function GameTable({
 
                 {state.phase === 'hand_end' && state.lastHand && !sweeping && (
                   <div className="hand-toast">
-                    {state.mode === 'double_sir' && state.lastHand.awardedTo === null
-                      ? `${state.players[state.lastHand.winner]?.name ?? 'Player'} · pile ${state.pendingPileCount}`
-                      : state.mode === 'double_sir'
-                        ? `${state.players[state.lastHand.winner]?.name ?? 'Player'} takes ${state.lastHand.awardedCount} hands`
-                        : `${state.players[state.lastHand.winner]?.name ?? 'Player'} wins hand`}
+                    {`${state.players[state.lastHand.winner]?.name ?? 'Player'} wins hand`}
                   </div>
                 )}
               </div>

@@ -64,8 +64,6 @@ export interface Card {
 export type SeatIndex = 0 | 1 | 2 | 3
 export type TeamIndex = 0 | 1 // Team 0: seats 0 & 2, Team 1: seats 1 & 3
 
-export type GameMode = 'single_sir' | 'double_sir'
-
 export type GamePhase =
   | 'lobby'
   | 'dealing_initial'
@@ -105,8 +103,6 @@ export interface HandSummary {
   cards: PlayedCard[]
   winner: SeatIndex
   winningTeam: TeamIndex
-  awardedTo: TeamIndex | null // null in double_sir when added to pending pile
-  awardedCount: number // 0 when deferred, 1 in single_sir, 2+ when sweeping double_sir pile
 }
 
 export interface GameSummary {
@@ -131,7 +127,6 @@ export interface ChatMessage {
 
 export interface ClientGameState {
   roomCode: string
-  mode: GameMode
   totalGames: number
   phase: GamePhase
   mySeat: SeatIndex | null
@@ -145,8 +140,6 @@ export interface ClientGameState {
   handNumber: number // 1..13
   handLeaderSeat: SeatIndex | null
   currentHand: PlayedCard[]
-  pendingPileCount: number // for double_sir
-  lastStreakTeam: TeamIndex | null // for double_sir
   handsWon: [number, number]
   gamesWon: [number, number]
   courts: [number, number]
@@ -177,7 +170,7 @@ export interface BasicAck {
 
 export interface ClientToServerEvents {
   'room:create': (
-    payload: { name: string; mode?: GameMode; totalGames?: number; fillWithBots?: boolean },
+    payload: { name: string; totalGames?: number; fillWithBots?: boolean },
     ack: (res: JoinAck) => void,
   ) => void
   'room:join': (
@@ -189,7 +182,7 @@ export interface ClientToServerEvents {
   'room:remove_bot': (payload: { seat: SeatIndex }, ack?: (res: BasicAck) => void) => void
   'room:fill_bots': (ack?: (res: BasicAck) => void) => void
   'room:update_settings': (
-    payload: { mode?: GameMode; totalGames?: number },
+    payload: { totalGames?: number },
     ack?: (res: BasicAck) => void,
   ) => void
   'room:swap_seat': (payload: { seat: SeatIndex }, ack?: (res: BasicAck) => void) => void

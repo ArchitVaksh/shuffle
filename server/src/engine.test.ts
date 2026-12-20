@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
-  applyHandScoring,
   chooseBotCard,
   chooseBotTrump,
   computeGameResult,
@@ -72,67 +71,6 @@ describe('deck & hand rules', () => {
     assert.equal(determineHandWinner(trumpedHand, 'spades').seat, 3)
   })
 
-  it('handles Single Sir and Double Sir hand scoring accurately', () => {
-    const s1 = applyHandScoring({
-      mode: 'single_sir',
-      handNumber: 1,
-      winningTeam: 0,
-      handsWon: [0, 0],
-      pendingPileCount: 0,
-      lastStreakTeam: null,
-    })
-    assert.deepEqual(s1.newHandsWon, [1, 0])
-    assert.equal(s1.awardedTo, 0)
-
-    const d1 = applyHandScoring({
-      mode: 'double_sir',
-      handNumber: 1,
-      winningTeam: 0,
-      handsWon: [0, 0],
-      pendingPileCount: 0,
-      lastStreakTeam: null,
-    })
-    assert.deepEqual(d1.newHandsWon, [0, 0])
-    assert.equal(d1.newPendingPileCount, 1)
-    assert.equal(d1.newLastStreakTeam, 0)
-    assert.equal(d1.awardedTo, null)
-
-    const d2 = applyHandScoring({
-      mode: 'double_sir',
-      handNumber: 2,
-      winningTeam: 1,
-      handsWon: d1.newHandsWon,
-      pendingPileCount: d1.newPendingPileCount,
-      lastStreakTeam: d1.newLastStreakTeam,
-    })
-    assert.equal(d2.newPendingPileCount, 2)
-    assert.equal(d2.newLastStreakTeam, 1)
-
-    const d3 = applyHandScoring({
-      mode: 'double_sir',
-      handNumber: 3,
-      winningTeam: 1,
-      handsWon: d2.newHandsWon,
-      pendingPileCount: d2.newPendingPileCount,
-      lastStreakTeam: d2.newLastStreakTeam,
-    })
-    assert.deepEqual(d3.newHandsWon, [0, 3])
-    assert.equal(d3.newPendingPileCount, 0)
-    assert.equal(d3.awardedCount, 3)
-
-    const d13 = applyHandScoring({
-      mode: 'double_sir',
-      handNumber: 13,
-      winningTeam: 0,
-      handsWon: [5, 6],
-      pendingPileCount: 1,
-      lastStreakTeam: 1,
-    })
-    assert.deepEqual(d13.newHandsWon, [7, 6])
-    assert.equal(d13.awardedTo, 0)
-    assert.equal(d13.awardedCount, 2)
-  })
-
   it('tracks Courts (13-0 full sweep) and game winners cleanly', () => {
     const res = computeGameResult({
       gameNumber: 1,
@@ -175,7 +113,6 @@ describe('RoomManager flow (5-4-4 deal, clean names, winning team picks trump)',
     const created = manager.createRoom({
       socketId: 's0',
       name: 'Alice',
-      mode: 'single_sir',
       totalGames: 3,
     })
     const code = created.room.code
