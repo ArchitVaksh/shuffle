@@ -9,10 +9,14 @@ import type { ClientToServerEvents, ServerToClientEvents } from '../../shared/sr
 import { RoomManager } from './rooms.js'
 
 const PORT = Number(process.env.PORT ?? 3001)
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN
+  ? process.env.ALLOWED_ORIGIN.split(',').map((o) => o.trim())
+  : true
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 const app = express()
-app.use(cors())
+app.set('trust proxy', 1)
+app.use(cors({ origin: ALLOWED_ORIGIN, credentials: true }))
 app.use(express.json())
 
 app.get('/api/health', (_req, res) => {
@@ -23,7 +27,7 @@ const httpServer = createServer(app)
 
 const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
   cors: {
-    origin: true,
+    origin: ALLOWED_ORIGIN,
     credentials: true,
   },
 })
@@ -141,3 +145,14 @@ if (clientDist) {
 httpServer.listen(PORT, () => {
   console.log(`Court Piece server listening on http://localhost:${PORT}`)
 })
+
+const shutdown = (signal: string) => {
+  console.log(`Received ${signal}, shutting down...`)
+  io.close(() => {
+    httpServer.close(() => process.exit(0))
+  })
+  setTimeout(() => process.exit(1), 5000).unref()
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'))
+process.on('SIGINT', () => shutdown('SIGINT'))
