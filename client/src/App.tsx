@@ -1,0 +1,272 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ClientGameState, GameMode, SeatIndex, Suit } from '@shared/index.js'
+import { GameTable } from './components/GameTable.tsx'
+import { HomeLobby, RoomLounge } from './components/Lobby.tsx'
+import { loadSavedName, loadSession, savePlayerName, saveSession, socket } from './socket.ts'
+
+function getRoomCodeFromUrl(): string {
+  try {
+    const params = new URLSearchParams(window.location.search)
+    return (params.get('room') ?? '').trim().toUpperCase()
+  } catch {
+    return ''
+  }
+}
+
+function updateUrlRoomCode(code: string | null): void {
+  try {
+    const url = new URL(window.location.href)
+    if (code) {
+      url.searchParams.set('room', code)
+    } else {
+      url.searchParams.delete('room')
+    }
+    window.history.replaceState({}, '', url.toString())
+  } catch {
+    // ignore
+  }
+}
+
+export default function App() {
+  const [connected, setConnected] = useState(socket.connected)
+  const [gameState, setGameState] = useState<ClientGameState | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [initialUrlCode] = useState(() => getRoomCodeFromUrl())
+  const triedAutoReconnect = useRef(false)
+  const errorTimerRef = useRef<number | null>(null)
+
+  const showError = useCallback((msg: string) => {
+    setError(msg)
+    if (errorTimerRef.current) window.clearTimeout(errorTimerRef.current)
+    errorTimerRef.current = window.setTimeout(() => setError(null), 4500)
+  }, [])
+
+  useEffect(() => {
+    const attemptReconnect = () => {
+      const session = loadSession()
+      if (!session) return
+      const urlCode = getRoomCodeFromUrl()
+      if (urlCode && urlCode !== session.roomCode) return
+
+      socket.emit(
+        'room:join',
+        {
+          roomCode: session.roomCode,
+          name: loadSavedName() || 'Player',
+          playerToken: session.playerToken,
+        },
+        (res) => {
+          if (!res.ok) {
+            saveSession(null)
+            return
+          }
+          if (res.roomCode && res.playerToken) {
+            saveSession({ roomCode: res.roomCode, playerToken: res.playerToken })
+            updateUrlRoomCode(res.roomCode)
+          }
+        },
+      )
+    }
+
+    const onConnect = () => {
+      setConnected(true)
+      if (!triedAutoReconnect.current) {
+        triedAutoReconnect.current = true
+        attemptReconnect()
+      } else if (loadSession()) {
+        attemptReconnect()
+      }
+    }
+
+    const onDisconnect = () => setConnected(false)
+    const onState = (next: ClientGameState) => {
+      setGameState(next)
+      setError(null)
+    }
+    const onRoomError = (message: string) => showError(message)
+
+    socket.on('connect', onConnect)
+    socket.on('disconnect', onDisconnect)
+    socket.on('game:state', onState)
+    socket.on('room:error', onRoomError)
+
+    if (socket.connected) {
+      onConnect()
+    }
+
+    return () => {
+      socket.off('connect', onConnect)
+      socket.off('disconnect', onDisconnect)
+      socket.off('game:state', onState)
+      socket.off('room:error', onRoomError)
+      if (errorTimerRef.current) window.clearTimeout(errorTimerRef.current)
+    }
+  }, [showError])
+
+  const handleCreateRoom = (params: {
+    name: string
+    mode: GameMode
+    targetRounds: number
+    fillWithBots: boolean
+  }) => {
+    savePlayerName(params.name)
+    setBusy(true)
+    setError(null)
+    socket.emit('room:create', params, (res) => {
+      setBusy(false)
+      if (!res.ok) {
+        showError(res.error ?? 'Could not create room.')
+        return
+      }
+      if (res.roomCode && res.playerToken) {
+        saveSession({ roomCode: res.roomCode, playerToken: res.playerToken })
+        updateUrlRoomCode(res.roomCode)
+      }
+    })
+  }
+
+  const handleJoinRoom = (params: { name: string; roomCode: string }) => {
+    savePlayerName(params.name)
+    setBusy(true)
+    setError(null)
+    const existing = loadSession()
+    const token =
+      existing && existing.roomCode === params.roomCode.toUpperCase()
+        ? existing.playerToken
+        : undefined
+    socket.emit(
+      'room:join',
+      { roomCode: params.roomCode, name: params.name, playerToken: token },
+      (res) => {
+        setBusy(false)
+        if (!res.ok) {
+          showError(res.error ?? 'Could not join room.')
+          return
+        }
+        if (res.roomCode && res.playerToken) {
+          saveSession({ roomCode: res.roomCode, playerToken: res.playerToken })
+          updateUrlRoomCode(res.roomCode)
+        }
+      },
+    )
+  }
+
+  const handleLeave = () => {
+    socket.emit('room:leave', () => {
+      saveSession(null)
+      updateUrlRoomCode(null)
+      setGameState(null)
+      setError(null)
+    })
+  }
+
+  const handleAddBot = (seat?: SeatIndex) => {
+    socket.emit('room:add_bot', { seat }, (res) => {
+      if (!res.ok && res.error) showError(res.error)
+    })
+  }
+
+  const handleRemoveBot = (seat: SeatIndex) => {
+    socket.emit('room:remove_bot', { seat }, (res) => {
+      if (!res.ok && res.error) showError(res.error)
+    })
+  }
+
+  const handleFillBots = () => {
+    socket.emit('room:fill_bots', (res) => {
+      if (!res.ok && res.error) showError(res.error)
+    })
+  }
+
+  const handleSwapSeat = (seat: SeatIndex) => {
+    socket.emit('room:swap_seat', { seat }, (res) => {
+      if (!res.ok && res.error) showError(res.error)
+    })
+  }
+
+  const handleUpdateSettings = (payload: { mode?: GameMode; targetRounds?: number }) => {
+    socket.emit('room:update_settings', payload, (res) => {
+      if (!res.ok && res.error) showError(res.error)
+    })
+  }
+
+  const handleStartGame = () => {
+    socket.emit('game:start', (res) => {
+      if (!res.ok && res.error) showError(res.error)
+    })
+  }
+
+  const handleSelectTrump = (suit: Suit) => {
+    socket.emit('game:select_trump', { suit }, (res) => {
+      if (!res.ok && res.error) showError(res.error)
+    })
+  }
+
+  const handlePlayCard = (cardId: string) => {
+    socket.emit('game:play_card', { cardId }, (res) => {
+      if (!res.ok && res.error) showError(res.error)
+    })
+  }
+
+  const handleNextRound = () => {
+    socket.emit('game:next_round', (res) => {
+      if (!res.ok && res.error) showError(res.error)
+    })
+  }
+
+  const handleRematch = () => {
+    socket.emit('game:rematch', (res) => {
+      if (!res.ok && res.error) showError(res.error)
+    })
+  }
+
+  const handleSendChat = (text: string, kind: 'chat' | 'emote') => {
+    socket.emit('chat:send', { text, kind }, (res) => {
+      if (!res.ok && res.error) showError(res.error)
+    })
+  }
+
+  if (!gameState) {
+    return (
+      <HomeLobby
+        initialName={loadSavedName()}
+        initialRoomCode={initialUrlCode}
+        connected={connected}
+        error={error}
+        busy={busy}
+        onCreateRoom={handleCreateRoom}
+        onJoinRoom={handleJoinRoom}
+      />
+    )
+  }
+
+  if (gameState.phase === 'lobby') {
+    return (
+      <RoomLounge
+        state={gameState}
+        error={error}
+        onAddBot={handleAddBot}
+        onRemoveBot={handleRemoveBot}
+        onFillBots={handleFillBots}
+        onSwapSeat={handleSwapSeat}
+        onUpdateSettings={handleUpdateSettings}
+        onStartGame={handleStartGame}
+        onLeaveRoom={handleLeave}
+      />
+    )
+  }
+
+  return (
+    <GameTable
+      state={gameState}
+      error={error}
+      onSelectTrump={handleSelectTrump}
+      onPlayCard={handlePlayCard}
+      onNextRound={handleNextRound}
+      onRematch={handleRematch}
+      onLeave={handleLeave}
+      onSendChat={handleSendChat}
+    />
+  )
+}
