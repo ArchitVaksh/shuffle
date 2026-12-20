@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: shuffle-court-piece
+    name: shuffle
     runtime: node
     plan: free
     buildCommand: npm --prefix client install --include=dev && npm --prefix server install --include=dev && npm run build
