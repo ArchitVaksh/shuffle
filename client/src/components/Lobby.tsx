@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { ClientGameState, SeatIndex } from '@shared/index.js'
+import { TABLE_THEMES, type TableThemeId } from '../themes.ts'
 import { CheckIcon, CopyIcon } from './Icons.tsx'
 
 const GAME_PRESETS = [1, 3, 5, 7]
@@ -10,6 +11,8 @@ interface HomeLobbyProps {
   connected: boolean
   error: string | null
   busy: boolean
+  theme: TableThemeId
+  onChangeTheme: (theme: TableThemeId) => void
   onCreateRoom: (params: {
     name: string
     totalGames: number
@@ -24,6 +27,8 @@ export function HomeLobby({
   connected,
   error,
   busy,
+  theme,
+  onChangeTheme,
   onCreateRoom,
   onJoinRoom,
 }: HomeLobbyProps) {
@@ -47,32 +52,54 @@ export function HomeLobby({
           <span>♣</span>
           <span className="red">♦</span>
         </div>
-        <h1 className="lobby-title">Court Piece</h1>
+        <h1 className="brand-wordmark">Shuffle</h1>
         <p className="lobby-subtitle">
-          Four players. Two partnerships. Play every card to win the game.
+          <span className="game-chip">Court Piece</span>
+          <span>Four players · Two partnerships</span>
         </p>
       </header>
 
       <div className="lobby-card">
-        <div className="field-group">
-          <label htmlFor="player-name" className="field-label">
-            Name
-          </label>
-          <input
-            id="player-name"
-            type="text"
-            className="text-input"
-            maxLength={18}
-            placeholder="Your display name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
+        <div className="lobby-top-row">
+          <div className="field-group field-group--grow">
+            <label htmlFor="player-name" className="field-label">
+              Your Name
+            </label>
+            <input
+              id="player-name"
+              type="text"
+              className="text-input"
+              maxLength={18}
+              placeholder="Enter display name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
+
+          <div className="field-group">
+            <span className="field-label">Table Theme</span>
+            <div className="theme-swatches" role="radiogroup" aria-label="Table theme">
+              {TABLE_THEMES.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={theme === t.id}
+                  className={`swatch-btn ${theme === t.id ? 'swatch-btn--active' : ''}`}
+                  style={{ '--swatch-color': t.swatch } as React.CSSProperties}
+                  onClick={() => onChangeTheme(t.id)}
+                  title={t.name}
+                  aria-label={t.name}
+                />
+              ))}
+            </div>
+          </div>
         </div>
 
         <div className="lobby-split">
           <section className="lobby-panel">
             <div className="field-group">
-              <span className="field-label">Games</span>
+              <span className="field-label">Games in Series</span>
               <div className="games-picker">
                 <div className="segmented segmented--4">
                   {GAME_PRESETS.map((n) => (
@@ -119,7 +146,7 @@ export function HomeLobby({
                   onCreateRoom({ name: trimmedName, totalGames, fillWithBots: true })
                 }
               >
-                Play Now
+                Play Solo Table
               </button>
               <button
                 type="button"
@@ -129,7 +156,7 @@ export function HomeLobby({
                   onCreateRoom({ name: trimmedName, totalGames, fillWithBots: false })
                 }
               >
-                Create Room
+                Create Private Room
               </button>
             </div>
           </section>
@@ -139,7 +166,7 @@ export function HomeLobby({
           <section className="lobby-panel">
             <div className="field-group">
               <label htmlFor="room-code" className="field-label">
-                Join Room
+                Join with Code
               </label>
               <input
                 id="room-code"
@@ -167,7 +194,7 @@ export function HomeLobby({
 
             <div className="conn-line">
               <span className={`conn-dot ${connected ? 'conn-dot--on' : ''}`} />
-              {connected ? 'Ready to play' : 'Connecting…'}
+              {connected ? 'Connected' : 'Connecting…'}
             </div>
           </section>
         </div>
@@ -228,7 +255,7 @@ export function RoomLounge({
       <div className="lobby-card lounge-card">
         <div className="lounge-header">
           <div>
-            <span className="eyebrow">Table Code</span>
+            <span className="eyebrow">Private Table · Court Piece</span>
             <h1 className="lounge-code">{state.roomCode}</h1>
           </div>
           <div className="lounge-actions-top">
@@ -251,15 +278,11 @@ export function RoomLounge({
             return (
               <div key={label} className={`team-box team-box--${label.toLowerCase()}`}>
                 <div className="team-box__header">
-                  <div>
-                    <span className="team-box__title">
-                      <span className={`team-swatch team-swatch--${label.toLowerCase()}`} />
-                      Team {label}
-                    </span>
-                    <span className="team-box__roster">
-                      {rosterNames || note}
-                    </span>
-                  </div>
+                  <span className="team-box__title">
+                    <span className={`team-swatch team-swatch--${label.toLowerCase()}`} />
+                    Team {label}
+                  </span>
+                  <span className="team-box__roster">{rosterNames || note}</span>
                 </div>
                 {seats.map((seat) => {
                   const player = state.players[seat]
@@ -333,7 +356,7 @@ export function RoomLounge({
 
         <div className="lounge-settings">
           <div className="setting-item">
-            <span className="field-label">Games</span>
+            <span className="field-label">Games in Series</span>
             <div className="stepper stepper--wide">
               <button
                 type="button"

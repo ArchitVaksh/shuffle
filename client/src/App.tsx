@@ -4,6 +4,7 @@ import { unlockAudio } from './audio.ts'
 import { GameTable } from './components/GameTable.tsx'
 import { HomeLobby, RoomLounge } from './components/Lobby.tsx'
 import { loadSavedName, loadSession, savePlayerName, saveSession, socket } from './socket.ts'
+import { loadSavedTheme, saveTheme, type TableThemeId } from './themes.ts'
 
 function getRoomCodeFromUrl(): string {
   try {
@@ -33,9 +34,15 @@ export default function App() {
   const [gameState, setGameState] = useState<ClientGameState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [theme, setTheme] = useState<TableThemeId>(() => loadSavedTheme())
   const [initialUrlCode] = useState(() => getRoomCodeFromUrl())
   const triedAutoReconnect = useRef(false)
   const errorTimerRef = useRef<number | null>(null)
+
+  const handleChangeTheme = useCallback((next: TableThemeId) => {
+    setTheme(next)
+    saveTheme(next)
+  }, [])
 
   const showError = useCallback((msg: string) => {
     setError(msg)
@@ -43,7 +50,6 @@ export default function App() {
     errorTimerRef.current = window.setTimeout(() => setError(null), 4000)
   }, [])
 
-  // Unlock Web Audio on first user interaction so card sounds play immediately
   useEffect(() => {
     const unlock = () => {
       unlockAudio()
@@ -245,46 +251,46 @@ export default function App() {
     })
   }
 
-  if (!gameState) {
-    return (
-      <HomeLobby
-        initialName={loadSavedName()}
-        initialRoomCode={initialUrlCode}
-        connected={connected}
-        error={error}
-        busy={busy}
-        onCreateRoom={handleCreateRoom}
-        onJoinRoom={handleJoinRoom}
-      />
-    )
-  }
-
-  if (gameState.phase === 'lobby') {
-    return (
-      <RoomLounge
-        state={gameState}
-        error={error}
-        onAddBot={handleAddBot}
-        onRemoveBot={handleRemoveBot}
-        onFillBots={handleFillBots}
-        onSwapSeat={handleSwapSeat}
-        onUpdateSettings={handleUpdateSettings}
-        onStartGame={handleStartGame}
-        onLeaveRoom={handleLeave}
-      />
-    )
-  }
-
   return (
-    <GameTable
-      state={gameState}
-      error={error}
-      onSelectTrump={handleSelectTrump}
-      onPlayCard={handlePlayCard}
-      onNextGame={handleNextGame}
-      onRematch={handleRematch}
-      onLeave={handleLeave}
-      onSendChat={handleSendChat}
-    />
+    <div className="app-root" data-theme={theme}>
+      {!gameState ? (
+        <HomeLobby
+          initialName={loadSavedName()}
+          initialRoomCode={initialUrlCode}
+          connected={connected}
+          error={error}
+          busy={busy}
+          theme={theme}
+          onChangeTheme={handleChangeTheme}
+          onCreateRoom={handleCreateRoom}
+          onJoinRoom={handleJoinRoom}
+        />
+      ) : gameState.phase === 'lobby' ? (
+        <RoomLounge
+          state={gameState}
+          error={error}
+          onAddBot={handleAddBot}
+          onRemoveBot={handleRemoveBot}
+          onFillBots={handleFillBots}
+          onSwapSeat={handleSwapSeat}
+          onUpdateSettings={handleUpdateSettings}
+          onStartGame={handleStartGame}
+          onLeaveRoom={handleLeave}
+        />
+      ) : (
+        <GameTable
+          state={gameState}
+          error={error}
+          theme={theme}
+          onChangeTheme={handleChangeTheme}
+          onSelectTrump={handleSelectTrump}
+          onPlayCard={handlePlayCard}
+          onNextGame={handleNextGame}
+          onRematch={handleRematch}
+          onLeave={handleLeave}
+          onSendChat={handleSendChat}
+        />
+      )}
+    </div>
   )
 }

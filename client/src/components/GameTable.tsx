@@ -15,6 +15,7 @@ import {
   playWinHand,
   setSoundMuted,
 } from '../audio.ts'
+import { TABLE_THEMES, type TableThemeId } from '../themes.ts'
 import { CardBack, CardView } from './CardView.tsx'
 import { DealingLayer } from './DealingLayer.tsx'
 import {
@@ -34,6 +35,8 @@ const QUICK_EMOTES = ['👏', '🔥', '😅', '🤔', '🎉', '👑']
 interface GameTableProps {
   state: ClientGameState
   error: string | null
+  theme: TableThemeId
+  onChangeTheme: (theme: TableThemeId) => void
   onSelectTrump: (suit: Suit) => void
   onPlayCard: (cardId: string) => void
   onNextGame: () => void
@@ -45,6 +48,8 @@ interface GameTableProps {
 export function GameTable({
   state,
   error,
+  theme,
+  onChangeTheme,
   onSelectTrump,
   onPlayCard,
   onNextGame,
@@ -114,7 +119,7 @@ export function GameTable({
       playWinHand(winnerTeam === myTeam)
       sweepTimerRef.current = window.setTimeout(() => {
         setSweeping(true)
-      }, 650)
+      }, 680)
       return () => {
         if (sweepTimerRef.current) {
           window.clearTimeout(sweepTimerRef.current)
@@ -159,6 +164,12 @@ export function GameTable({
       setSoundMuted(next)
       return next
     })
+  }
+
+  const cycleTheme = () => {
+    const idx = TABLE_THEMES.findIndex((t) => t.id === theme)
+    const next = TABLE_THEMES[(idx + 1) % TABLE_THEMES.length]
+    onChangeTheme(next.id)
   }
 
   const secondsLeft = state.turnDeadline
@@ -215,8 +226,9 @@ export function GameTable({
   }, [state.messages, now])
 
   const displayedHand = state.phase === 'dealing_initial' ? [] : state.hand
+  const currentThemeObj = TABLE_THEMES.find((t) => t.id === theme) ?? TABLE_THEMES[0]
 
-  const renderTeamCard = (team: 0 | 1) => {
+  const renderTeamScore = (team: 0 | 1) => {
     const hands = state.handsWon[team]
     const games = state.gamesWon[team]
     return (
@@ -227,9 +239,9 @@ export function GameTable({
           <span className="team-score__names">{teamMembers(team)}</span>
         </div>
         <div className="team-score__metrics">
-          <span><strong>{hands}</strong> {hands === 1 ? 'hand' : 'hands'}</span>
+          <span><strong>{hands}</strong>h</span>
           <span className="dot">·</span>
-          <span><strong>{games}</strong> {games === 1 ? 'game' : 'games'}</span>
+          <span><strong>{games}</strong>g</span>
         </div>
       </div>
     )
@@ -237,40 +249,62 @@ export function GameTable({
 
   return (
     <div className="game-layout">
-      {/* Frosted glass Apple-style navigation & scoreboard bar */}
+      {/* Compact luxury matte top bar */}
       <header className="topbar">
         <div className="topbar__left">
-          <button type="button" className="topbar-code" onClick={handleCopyInvite} title="Copy invite link">
+          <span className="topbar-brand">Shuffle</span>
+          <button
+            type="button"
+            className="topbar-code"
+            onClick={handleCopyInvite}
+            title="Copy invite link"
+          >
             <span className="room-pill">{state.roomCode}</span>
             {copied ? <CheckIcon /> : <CopyIcon />}
           </button>
           <span className="topbar-meta">
-            Game {state.gameNumber}/{state.totalGames}
+            G{state.gameNumber}/{state.totalGames}
           </span>
         </div>
 
         <div className="scoreboard">
-          {renderTeamCard(0)}
+          {renderTeamScore(0)}
 
           <div
             className={`trump-pill ${state.trumpSuit ? `trump-pill--${SUIT_COLORS[state.trumpSuit]}` : ''}`}
-            aria-label={state.trumpSuit ? `Trump suit is ${SUIT_NAMES[state.trumpSuit]}` : 'Trump suit not yet chosen'}
+            aria-label={
+              state.trumpSuit
+                ? `Trump suit is ${SUIT_NAMES[state.trumpSuit]}`
+                : 'Trump suit not yet chosen'
+            }
           >
             <span className="trump-pill__eyebrow">Trump</span>
             {state.trumpSuit ? (
               <span className="trump-pill__value">
                 <span className="trump-pill__symbol">{SUIT_SYMBOLS[state.trumpSuit]}</span>
-                <span>{SUIT_NAMES[state.trumpSuit]}</span>
+                <span className="trump-pill__name">{SUIT_NAMES[state.trumpSuit]}</span>
               </span>
             ) : (
-              <span className="trump-pill__value trump-pill__value--pending">Pending</span>
+              <span className="trump-pill__value trump-pill__value--pending">—</span>
             )}
           </div>
 
-          {renderTeamCard(1)}
+          {renderTeamScore(1)}
         </div>
 
         <div className="topbar__right">
+          <button
+            type="button"
+            className="icon-btn theme-cycle-btn"
+            onClick={cycleTheme}
+            title={`Theme: ${currentThemeObj.name}`}
+            aria-label={`Switch theme (current: ${currentThemeObj.name})`}
+          >
+            <span
+              className="theme-dot"
+              style={{ backgroundColor: currentThemeObj.swatch }}
+            />
+          </button>
           <button
             type="button"
             className="icon-btn"
@@ -284,7 +318,7 @@ export function GameTable({
             type="button"
             className="icon-btn chat-toggle"
             onClick={toggleChat}
-            title="Chat"
+            title="Chat & reactions"
             aria-label="Toggle chat"
           >
             <ChatIcon />
@@ -302,17 +336,16 @@ export function GameTable({
         </div>
       </header>
 
-      {/* Main studio canvas holding the floating matte felt table */}
+      {/* Full-screen matte felt table */}
       <main className="table-arena">
         <div className="felt-table">
           <div className="felt-inner-ring" aria-hidden="true" />
 
-          {/* Subtle top-left table metadata */}
           <div className="table-meta">
-            <span>Hand {state.handNumber} of 13</span>
+            <span>Hand {state.handNumber}/13</span>
           </div>
 
-          {/* North (Partner), West, East seats */}
+          {/* North, West, East seats */}
           {(['north', 'west', 'east'] as const).map((pos) => {
             const seat = seatForPos(pos)
             const player = state.players[seat]
@@ -323,7 +356,7 @@ export function GameTable({
             const isWinner = handWinnerSeat === seat
             const team = getTeam(seat)
             const emote = recentEmotes.get(seat)
-            const fanCount = Math.min(visibleCount, pos === 'north' ? 13 : 9)
+            const fanCount = Math.min(visibleCount, pos === 'north' ? 13 : 8)
 
             return (
               <div
@@ -394,6 +427,10 @@ export function GameTable({
               <div
                 className={`hand-area ${sweeping && handWinnerPos ? `hand-area--sweep-${handWinnerPos}` : ''}`}
               >
+                {state.phase === 'hand_end' && !sweeping && (
+                  <div className="win-burst" aria-hidden="true" />
+                )}
+
                 {state.currentHand.length === 0 && state.phase === 'playing' && (
                   <div className="hand-placeholder">
                     {isMyTurn ? 'Your lead' : `${activeTurnName} to lead`}
@@ -418,7 +455,7 @@ export function GameTable({
 
                 {state.phase === 'hand_end' && state.lastHand && !sweeping && (
                   <div className="hand-toast">
-                    {`${state.players[state.lastHand.winner]?.name ?? 'Player'} wins hand`}
+                    {state.players[state.lastHand.winner]?.name ?? 'Player'} wins hand
                   </div>
                 )}
               </div>
@@ -451,31 +488,23 @@ export function GameTable({
                   </span>
                 )}
               </div>
-
-              <div className="quick-emotes" aria-label="Reactions">
-                {QUICK_EMOTES.map((emote) => (
-                  <button
-                    key={emote}
-                    type="button"
-                    className="emote-btn"
-                    onClick={() => onSendChat(emote, 'emote')}
-                  >
-                    {emote}
-                  </button>
-                ))}
-              </div>
             </div>
 
             {error && <div className="table-error" role="alert">{error}</div>}
 
-            <div className="player-hand" role="group" aria-label="Your cards">
+            <div
+              className="player-hand"
+              style={{ '--hand-count': displayedHand.length } as React.CSSProperties}
+              role="group"
+              aria-label="Your cards"
+            >
               {displayedHand.map((card, index) => {
                 const isPlayable = state.phase === 'playing' && isMyTurn && legalSet.has(card.id)
                 const isDimmed = state.phase === 'playing' && isMyTurn && !legalSet.has(card.id)
                 const total = displayedHand.length
                 const mid = (total - 1) / 2
-                const angle = total > 1 ? ((index - mid) / Math.max(mid, 1)) * 4.5 : 0
-                const lift = Math.abs(index - mid) * 1.1
+                const angle = total > 1 ? ((index - mid) / Math.max(mid, 1)) * 4 : 0
+                const lift = Math.abs(index - mid) * 0.9
 
                 return (
                   <div
@@ -501,11 +530,11 @@ export function GameTable({
           </div>
         </div>
 
-        {/* Frosted glass chat drawer */}
+        {/* Chat + Quick Reactions Drawer */}
         {chatOpen && (
-          <aside className="chat-drawer" aria-label="Chat">
+          <aside className="chat-drawer" aria-label="Chat and reactions">
             <div className="chat-drawer__header">
-              <span>Chat</span>
+              <span>Table Chat</span>
               <button
                 type="button"
                 className="icon-close"
@@ -514,6 +543,18 @@ export function GameTable({
               >
                 ×
               </button>
+            </div>
+            <div className="drawer-emotes" aria-label="Quick reactions">
+              {QUICK_EMOTES.map((emote) => (
+                <button
+                  key={emote}
+                  type="button"
+                  className="emote-btn"
+                  onClick={() => onSendChat(emote, 'emote')}
+                >
+                  {emote}
+                </button>
+              ))}
             </div>
             <div className="chat-messages">
               {state.messages.map((msg) => (

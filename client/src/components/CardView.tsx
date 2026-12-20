@@ -51,18 +51,14 @@ export function CardView({
         aria-label={`${card.rank} of ${card.suit}${isTrump ? ' (trump)' : ''}`}
         style={style}
       >
-        <CardFace rank={card.rank} symbol={symbol} isFace={isFace} />
+        <CardFace rank={card.rank} symbol={symbol} isFace={isFace} isTrump={isTrump} />
       </button>
     )
   }
 
   return (
-    <div
-      className={classes}
-      aria-label={`${card.rank} of ${card.suit}`}
-      style={style}
-    >
-      <CardFace rank={card.rank} symbol={symbol} isFace={isFace} />
+    <div className={classes} aria-label={`${card.rank} of ${card.suit}`} style={style}>
+      <CardFace rank={card.rank} symbol={symbol} isFace={isFace} isTrump={isTrump} />
     </div>
   )
 }
@@ -71,10 +67,12 @@ function CardFace({
   rank,
   symbol,
   isFace,
+  isTrump,
 }: {
   rank: string
   symbol: string
   isFace: boolean
+  isTrump: boolean
 }) {
   return (
     <>
@@ -86,6 +84,7 @@ function CardFace({
         <span className="card__suit-lg">{symbol}</span>
         {isFace && <span className="card__center-rank">{rank}</span>}
       </div>
+      {isTrump && <span className="card__trump-pip" aria-hidden="true">★</span>}
       <div className="card__corner card__corner--bottom" aria-hidden="true">
         <span className="card__rank">{rank}</span>
         <span className="card__suit-sm">{symbol}</span>

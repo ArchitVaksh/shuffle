@@ -27,7 +27,9 @@ export function setSoundMuted(next: boolean): void {
 
 export function unlockAudio(): void {
   if (typeof window === 'undefined') return
-  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+  const Ctx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
   if (!Ctx) return
   if (!audioCtx) {
     audioCtx = new Ctx()
@@ -50,7 +52,7 @@ function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
   if (noiseBuffer && noiseBuffer.sampleRate === ctx.sampleRate) {
     return noiseBuffer
   }
-  const length = Math.floor(ctx.sampleRate * 0.5)
+  const length = Math.floor(ctx.sampleRate * 0.6)
   const buffer = ctx.createBuffer(1, length, ctx.sampleRate)
   const data = buffer.getChannelData(0)
   for (let i = 0; i < length; i++) {
@@ -69,7 +71,15 @@ function playNoiseBurst(params: {
   q?: number
   gainPeak: number
 }) {
-  const { ctx, startTime, duration, filterFreq, filterType = 'bandpass', q = 1.6, gainPeak } = params
+  const {
+    ctx,
+    startTime,
+    duration,
+    filterFreq,
+    filterType = 'bandpass',
+    q = 1.6,
+    gainPeak,
+  } = params
   const src = ctx.createBufferSource()
   src.buffer = getNoiseBuffer(ctx)
 
@@ -80,15 +90,15 @@ function playNoiseBurst(params: {
 
   const gain = ctx.createGain()
   gain.gain.setValueAtTime(0.0001, startTime)
-  gain.gain.linearRampToValueAtTime(gainPeak, startTime + Math.min(0.008, duration * 0.25))
+  gain.gain.linearRampToValueAtTime(gainPeak, startTime + Math.min(0.007, duration * 0.22))
   gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration)
 
   src.connect(filter)
   filter.connect(gain)
   gain.connect(ctx.destination)
 
-  src.start(startTime, Math.random() * 0.15, duration + 0.01)
-  src.stop(startTime + duration + 0.02)
+  src.start(startTime, Math.random() * 0.2, duration + 0.015)
+  src.stop(startTime + duration + 0.025)
 }
 
 function playTone(params: {
@@ -98,72 +108,86 @@ function playTone(params: {
   freq: number
   gainPeak: number
   type?: OscillatorType
+  endFreq?: number
 }) {
-  const { ctx, startTime, duration, freq, gainPeak, type = 'triangle' } = params
+  const { ctx, startTime, duration, freq, gainPeak, type = 'sine', endFreq } = params
   const osc = ctx.createOscillator()
   osc.type = type
   osc.frequency.setValueAtTime(freq, startTime)
+  if (endFreq !== undefined) {
+    osc.frequency.exponentialRampToValueAtTime(endFreq, startTime + duration)
+  }
 
   const gain = ctx.createGain()
   gain.gain.setValueAtTime(0.0001, startTime)
-  gain.gain.linearRampToValueAtTime(gainPeak, startTime + 0.012)
+  gain.gain.linearRampToValueAtTime(gainPeak, startTime + 0.014)
   gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration)
 
   osc.connect(gain)
   gain.connect(ctx.destination)
   osc.start(startTime)
-  osc.stop(startTime + duration + 0.02)
+  osc.stop(startTime + duration + 0.025)
 }
 
-/** Crisp paper card riffle shuffle sound (~0.55s) */
+/** Layered riffle shuffle + soft squared deck tap */
 export function playShuffle(): void {
   const ctx = getContext()
   if (!ctx) return
   const base = ctx.currentTime
-  const bursts = 14
+  const bursts = 16
   for (let i = 0; i < bursts; i++) {
-    const t = base + i * 0.032 + Math.random() * 0.009
-    const freq = 1800 + i * 95 + Math.random() * 260
+    const t = base + i * 0.028 + Math.random() * 0.008
+    const freq = 1650 + i * 105 + Math.random() * 220
     playNoiseBurst({
       ctx,
       startTime: t,
-      duration: 0.028,
+      duration: 0.026,
       filterFreq: freq,
       filterType: 'bandpass',
-      q: 2.2,
-      gainPeak: 0.11 + (i % 3) * 0.02,
+      q: 2.4,
+      gainPeak: 0.1 + (i % 3) * 0.02,
     })
   }
-  // Soft squared-up deck tap at the end
+  // Soft leather/felt deck square-up
+  const tapAt = base + bursts * 0.028 + 0.06
   playNoiseBurst({
     ctx,
-    startTime: base + bursts * 0.032 + 0.06,
-    duration: 0.055,
-    filterFreq: 680,
+    startTime: tapAt,
+    duration: 0.065,
+    filterFreq: 520,
     filterType: 'lowpass',
-    q: 1.0,
-    gainPeak: 0.14,
+    q: 0.9,
+    gainPeak: 0.16,
+  })
+  playTone({
+    ctx,
+    startTime: tapAt,
+    duration: 0.065,
+    freq: 115,
+    endFreq: 75,
+    gainPeak: 0.07,
+    type: 'sine',
   })
 }
 
-/** Quick crisp snap for a dealt card flying to a player */
+/** Airy card-slide + crisp paper snap when dealing a card */
 export function playDealCard(step = 0): void {
   const ctx = getContext()
   if (!ctx) return
   const now = ctx.currentTime
-  const freq = 1950 + (step % 4) * 140 + (Math.random() * 140 - 70)
+  const freq = 1850 + (step % 4) * 160 + (Math.random() * 120 - 60)
   playNoiseBurst({
     ctx,
     startTime: now,
-    duration: 0.042,
+    duration: 0.048,
     filterFreq: freq,
     filterType: 'bandpass',
-    q: 2.1,
+    q: 1.9,
     gainPeak: 0.11,
   })
 }
 
-/** Snap + soft felt thud when throwing a card to the center */
+/** Crisp snap + warm matte-baize thud when throwing a card */
 export function playThrowCard(): void {
   const ctx = getContext()
   if (!ctx) return
@@ -171,71 +195,81 @@ export function playThrowCard(): void {
   playNoiseBurst({
     ctx,
     startTime: now,
-    duration: 0.055,
-    filterFreq: 2200 + Math.random() * 250,
+    duration: 0.052,
+    filterFreq: 2350 + Math.random() * 250,
     filterType: 'bandpass',
-    q: 1.8,
-    gainPeak: 0.18,
+    q: 1.7,
+    gainPeak: 0.19,
   })
   playTone({
     ctx,
-    startTime: now + 0.01,
-    duration: 0.075,
-    freq: 145,
-    gainPeak: 0.08,
+    startTime: now + 0.008,
+    duration: 0.085,
+    freq: 155,
+    endFreq: 88,
+    gainPeak: 0.09,
     type: 'sine',
   })
 }
 
-/** Brush sweep + gentle ascending chime when a hand is won */
+/** Warm acoustic chime when trump is selected */
+export function playSelectTrump(): void {
+  const ctx = getContext()
+  if (!ctx) return
+  const now = ctx.currentTime
+  const notes = [440, 554.37, 659.25]
+  notes.forEach((freq, i) => {
+    playTone({
+      ctx,
+      startTime: now + i * 0.07,
+      duration: 0.34,
+      freq,
+      gainPeak: 0.055,
+      type: 'triangle',
+    })
+  })
+}
+
+/** Card sweep brush + warm harmonic interval on hand win */
 export function playWinHand(isMyTeam: boolean): void {
   const ctx = getContext()
   if (!ctx) return
   const now = ctx.currentTime
   playNoiseBurst({
     ctx,
-    startTime: now + 0.35,
-    duration: 0.18,
-    filterFreq: 1300,
+    startTime: now + 0.38,
+    duration: 0.22,
+    filterFreq: 1150,
     filterType: 'bandpass',
-    q: 1.2,
-    gainPeak: 0.08,
+    q: 1.1,
+    gainPeak: 0.09,
   })
   const notes = isMyTeam ? [523.25, 659.25] : [392.0, 329.63]
   notes.forEach((freq, i) => {
     playTone({
       ctx,
-      startTime: now + i * 0.085,
-      duration: 0.24,
+      startTime: now + i * 0.09,
+      duration: 0.28,
       freq,
-      gainPeak: isMyTeam ? 0.07 : 0.045,
+      gainPeak: isMyTeam ? 0.065 : 0.04,
       type: 'sine',
     })
   })
 }
 
-/** Clean two-note confirmation when trump suit is selected */
-export function playSelectTrump(): void {
-  const ctx = getContext()
-  if (!ctx) return
-  const now = ctx.currentTime
-  playTone({ ctx, startTime: now, duration: 0.22, freq: 440, gainPeak: 0.06, type: 'triangle' })
-  playTone({ ctx, startTime: now + 0.09, duration: 0.32, freq: 587.33, gainPeak: 0.07, type: 'triangle' })
-}
-
-/** Minimal celebratory chord at end of game/series */
+/** Rich 4-note chord at end of game/series */
 export function playWinGame(didWin: boolean): void {
   const ctx = getContext()
   if (!ctx) return
   const now = ctx.currentTime
-  const chord = didWin ? [523.25, 659.25, 783.99] : [392.0, 349.23, 293.66]
+  const chord = didWin ? [523.25, 659.25, 783.99, 1046.5] : [392.0, 349.23, 293.66]
   chord.forEach((freq, i) => {
     playTone({
       ctx,
-      startTime: now + i * 0.1,
-      duration: 0.45,
+      startTime: now + i * 0.09,
+      duration: 0.55,
       freq,
-      gainPeak: 0.06,
+      gainPeak: 0.055,
       type: 'sine',
     })
   })
