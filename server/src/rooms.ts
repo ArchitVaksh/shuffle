@@ -44,6 +44,7 @@ const ROOM_IDLE_CLEANUP_MS = 1000 * 60 * 30 // 30 mins
 export interface SeatRecord {
   seat: SeatIndex
   token: string
+  userId: string | null
   name: string
   isBot: boolean
   connected: boolean
@@ -116,20 +117,38 @@ function pickBotName(room: RoomRecord): string {
   return `Guest ${room.seats.filter(Boolean).length + 1}`
 }
 
+export interface MatchCompletedPayload {
+  roomCode: string
+  totalGames: number
+  gamesWonA: number
+  gamesWonB: number
+  winnerTeam: TeamIndex | null
+  teamANames: string[]
+  teamBNames: string[]
+  teamAUserIds: (string | null)[]
+  teamBUserIds: (string | null)[]
+}
+
 export class RoomManager {
   private readonly rooms = new Map<string, RoomRecord>()
   private readonly socketToMembership = new Map<string, { roomCode: string; seat: SeatIndex }>()
   private readonly broadcaster: StateBroadcaster
   private readonly rng: () => number
   private readonly fastTimers: boolean
+  private readonly onMatchComplete?: (payload: MatchCompletedPayload) => void
 
   constructor(
     broadcaster: StateBroadcaster,
-    options?: { rng?: () => number; fastTimers?: boolean },
+    options?: {
+      rng?: () => number
+      fastTimers?: boolean
+      onMatchComplete?: (payload: MatchCompletedPayload) => void
+    },
   ) {
     this.broadcaster = broadcaster
     this.rng = options?.rng ?? Math.random
     this.fastTimers = options?.fastTimers ?? false
+    this.onMatchComplete = options?.onMatchComplete
   }
 
   getRoom(code: string): RoomRecord | undefined {
@@ -157,6 +176,7 @@ export class RoomManager {
   createRoom(params: {
     socketId: string
     name: string
+    userId?: string | null
     totalGames?: number
     fillWithBots?: boolean
   }): { room: RoomRecord; seat: SeatIndex; token: string } {
@@ -170,6 +190,7 @@ export class RoomManager {
     const hostSeat: SeatRecord = {
       seat: 0,
       token,
+      userId: params.userId ?? null,
       name: cleanName,
       isBot: false,
       connected: true,
@@ -227,6 +248,7 @@ export class RoomManager {
     socketId: string
     roomCode: string
     name: string
+    userId?: string | null
     playerToken?: string
   }): { ok: true; room: RoomRecord; seat: SeatIndex; token: string } | { ok: false; error: string } {
     const code = params.roomCode.trim().toUpperCase()
@@ -249,6 +271,7 @@ export class RoomManager {
         existing.socketId = params.socketId
         existing.connected = true
         existing.name = cleanName
+        if (params.userId) existing.userId = params.userId
         this.socketToMembership.set(params.socketId, { roomCode: code, seat: existing.seat })
         this.addSystemMessage(room, `${cleanName} reconnected.`)
         this.broadcast(room)
@@ -265,6 +288,7 @@ export class RoomManager {
       room.seats[seat] = {
         seat,
         token,
+        userId: params.userId ?? null,
         name: cleanName,
         isBot: false,
         connected: true,
@@ -287,6 +311,7 @@ export class RoomManager {
         room.seats[seat] = {
           seat,
           token,
+          userId: params.userId ?? null,
           name: cleanName,
           isBot: false,
           connected: true,
@@ -395,6 +420,7 @@ export class RoomManager {
     room.seats[seat] = {
       seat,
       token: randomUUID(),
+      userId: null,
       name: pickBotName(room),
       isBot: true,
       connected: true,
@@ -436,6 +462,7 @@ export class RoomManager {
         room.seats[i] = {
           seat: i as SeatIndex,
           token: randomUUID(),
+          userId: null,
           name: pickBotName(room),
           isBot: true,
           connected: true,
@@ -854,6 +881,17 @@ export class RoomManager {
             `Team ${room.matchWinnerTeam === 0 ? 'A' : 'B'} wins the series ${room.gamesWon[room.matchWinnerTeam]}–${room.gamesWon[room.matchWinnerTeam === 0 ? 1 : 0]}.`,
           )
         }
+        this.onMatchComplete?.({
+          roomCode: room.code,
+          totalGames: room.totalGames,
+          gamesWonA: room.gamesWon[0],
+          gamesWonB: room.gamesWon[1],
+          winnerTeam: room.matchWinnerTeam,
+          teamANames: [room.seats[0]?.name ?? '—', room.seats[2]?.name ?? '—'],
+          teamBNames: [room.seats[1]?.name ?? '—', room.seats[3]?.name ?? '—'],
+          teamAUserIds: [room.seats[0]?.userId ?? null, room.seats[2]?.userId ?? null],
+          teamBUserIds: [room.seats[1]?.userId ?? null, room.seats[3]?.userId ?? null],
+        })
       } else {
         room.phase = 'game_end'
         this.addSystemMessage(

@@ -10,6 +10,7 @@ import {
   getTeam,
 } from '../../shared/src/index.js'
 import type { Card, ClientGameState, PlayedCard } from '../../shared/src/index.js'
+import { ShuffleDB } from './db.js'
 import { RoomManager } from './rooms.js'
 
 const c = (suit: Card['suit'], rank: Card['rank']): Card => ({
@@ -184,5 +185,47 @@ describe('RoomManager flow (5-4-4 deal, clean names, winning team picks trump)',
       manager.leaveRoom('s2')
       manager.leaveRoom('s3')
     }
+  })
+})
+
+describe('ShuffleDB accounts, friends, and match logs', () => {
+  it('registers users, manages friend requests, and records match logs', () => {
+    const db = new ShuffleDB(':memory:')
+
+    const a = db.registerUser({ username: 'archit', password: 'secret123', displayName: 'Archit' })
+    const b = db.registerUser({ username: 'maya_k', password: 'secret123', displayName: 'Maya' })
+    assert.equal(a.ok && b.ok, true)
+    if (!a.ok || !b.ok) return
+
+    const login = db.loginUser({ username: 'archit', password: 'secret123' })
+    assert.equal(login.ok, true)
+
+    const req = db.sendFriendRequest(a.user.id, 'maya_k')
+    assert.equal(req.ok, true)
+
+    const bState = db.getFriendsAndRequests(b.user.id)
+    assert.equal(bState.incoming.length, 1)
+
+    const accepted = db.respondFriendRequest(b.user.id, bState.incoming[0].requestId, true)
+    assert.equal(accepted.ok, true)
+    assert.equal(db.getFriendsAndRequests(a.user.id).friends.length, 1)
+
+    db.recordMatchLog({
+      roomCode: 'XYZ12',
+      gameSlug: 'court-piece',
+      totalGames: 3,
+      gamesWonA: 2,
+      gamesWonB: 1,
+      winnerTeam: 0,
+      teamANames: ['Archit', 'Cara'],
+      teamBNames: ['Maya', 'Dan'],
+      teamAUserIds: [a.user.id, null],
+      teamBUserIds: [b.user.id, null],
+    })
+
+    const logsA = db.getMatchLogsForUser(a.user.id)
+    assert.equal(logsA.length, 1)
+    assert.equal(logsA[0].myTeam, 0)
+    assert.equal(logsA[0].winnerTeam, 0)
   })
 })

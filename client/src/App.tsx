@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ClientGameState, SeatIndex, Suit } from '@shared/index.js'
+import { fetchMe, loadAuthToken, type PublicUser } from './api.ts'
 import { unlockAudio } from './audio.ts'
 import { GameTable } from './components/GameTable.tsx'
 import { HomeLobby, RoomLounge } from './components/Lobby.tsx'
+import { ShuffleHome } from './components/ShuffleHome.tsx'
 import { loadSavedName, loadSession, savePlayerName, saveSession, socket } from './socket.ts'
 import { loadSavedTheme, saveTheme, type TableThemeId } from './themes.ts'
 
@@ -34,8 +36,12 @@ export default function App() {
   const [gameState, setGameState] = useState<ClientGameState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [user, setUser] = useState<PublicUser | null>(null)
   const [theme, setTheme] = useState<TableThemeId>(() => loadSavedTheme())
   const [initialUrlCode] = useState(() => getRoomCodeFromUrl())
+  const [selectedGame, setSelectedGame] = useState<'court-piece' | null>(() =>
+    getRoomCodeFromUrl() ? 'court-piece' : null,
+  )
   const triedAutoReconnect = useRef(false)
   const errorTimerRef = useRef<number | null>(null)
 
@@ -48,6 +54,14 @@ export default function App() {
     setError(msg)
     if (errorTimerRef.current) window.clearTimeout(errorTimerRef.current)
     errorTimerRef.current = window.setTimeout(() => setError(null), 4000)
+  }, [])
+
+  useEffect(() => {
+    void fetchMe().then((res) => {
+      if (res.ok && res.user) {
+        setUser(res.user)
+      }
+    })
   }, [])
 
   useEffect(() => {
@@ -75,6 +89,7 @@ export default function App() {
           roomCode: session.roomCode,
           name: loadSavedName() || 'Player',
           playerToken: session.playerToken,
+          authToken: loadAuthToken() ?? undefined,
         },
         (res) => {
           if (!res.ok) {
@@ -133,17 +148,21 @@ export default function App() {
     savePlayerName(params.name)
     setBusy(true)
     setError(null)
-    socket.emit('room:create', params, (res) => {
-      setBusy(false)
-      if (!res.ok) {
-        showError(res.error ?? 'Could not create room.')
-        return
-      }
-      if (res.roomCode && res.playerToken) {
-        saveSession({ roomCode: res.roomCode, playerToken: res.playerToken })
-        updateUrlRoomCode(res.roomCode)
-      }
-    })
+    socket.emit(
+      'room:create',
+      { ...params, authToken: loadAuthToken() ?? undefined },
+      (res) => {
+        setBusy(false)
+        if (!res.ok) {
+          showError(res.error ?? 'Could not create room.')
+          return
+        }
+        if (res.roomCode && res.playerToken) {
+          saveSession({ roomCode: res.roomCode, playerToken: res.playerToken })
+          updateUrlRoomCode(res.roomCode)
+        }
+      },
+    )
   }
 
   const handleJoinRoom = (params: { name: string; roomCode: string }) => {
@@ -158,7 +177,12 @@ export default function App() {
         : undefined
     socket.emit(
       'room:join',
-      { roomCode: params.roomCode, name: params.name, playerToken: token },
+      {
+        roomCode: params.roomCode,
+        name: params.name,
+        playerToken: token,
+        authToken: loadAuthToken() ?? undefined,
+      },
       (res) => {
         setBusy(false)
         if (!res.ok) {
@@ -251,44 +275,58 @@ export default function App() {
     })
   }
 
+  const preferredName = loadSavedName() || user?.displayName || ''
+
   return (
     <div className="app-root" data-theme={theme}>
-      {!gameState ? (
+      {gameState ? (
+        gameState.phase === 'lobby' ? (
+          <RoomLounge
+            state={gameState}
+            error={error}
+            onAddBot={handleAddBot}
+            onRemoveBot={handleRemoveBot}
+            onFillBots={handleFillBots}
+            onSwapSeat={handleSwapSeat}
+            onUpdateSettings={handleUpdateSettings}
+            onStartGame={handleStartGame}
+            onLeaveRoom={handleLeave}
+          />
+        ) : (
+          <GameTable
+            state={gameState}
+            error={error}
+            theme={theme}
+            onChangeTheme={handleChangeTheme}
+            onSelectTrump={handleSelectTrump}
+            onPlayCard={handlePlayCard}
+            onNextGame={handleNextGame}
+            onRematch={handleRematch}
+            onLeave={handleLeave}
+            onSendChat={handleSendChat}
+          />
+        )
+      ) : selectedGame === 'court-piece' ? (
         <HomeLobby
-          initialName={loadSavedName()}
+          initialName={preferredName}
           initialRoomCode={initialUrlCode}
           connected={connected}
           error={error}
           busy={busy}
           theme={theme}
           onChangeTheme={handleChangeTheme}
+          onBackToHub={() => setSelectedGame(null)}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
         />
-      ) : gameState.phase === 'lobby' ? (
-        <RoomLounge
-          state={gameState}
-          error={error}
-          onAddBot={handleAddBot}
-          onRemoveBot={handleRemoveBot}
-          onFillBots={handleFillBots}
-          onSwapSeat={handleSwapSeat}
-          onUpdateSettings={handleUpdateSettings}
-          onStartGame={handleStartGame}
-          onLeaveRoom={handleLeave}
-        />
       ) : (
-        <GameTable
-          state={gameState}
-          error={error}
+        <ShuffleHome
+          user={user}
+          connected={connected}
           theme={theme}
           onChangeTheme={handleChangeTheme}
-          onSelectTrump={handleSelectTrump}
-          onPlayCard={handlePlayCard}
-          onNextGame={handleNextGame}
-          onRematch={handleRematch}
-          onLeave={handleLeave}
-          onSendChat={handleSendChat}
+          onUserChange={setUser}
+          onSelectCourtPiece={() => setSelectedGame('court-piece')}
         />
       )}
     </div>

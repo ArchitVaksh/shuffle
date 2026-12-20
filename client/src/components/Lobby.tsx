@@ -13,6 +13,7 @@ interface HomeLobbyProps {
   busy: boolean
   theme: TableThemeId
   onChangeTheme: (theme: TableThemeId) => void
+  onBackToHub?: () => void
   onCreateRoom: (params: {
     name: string
     totalGames: number
@@ -29,6 +30,7 @@ export function HomeLobby({
   busy,
   theme,
   onChangeTheme,
+  onBackToHub,
   onCreateRoom,
   onJoinRoom,
 }: HomeLobbyProps) {
@@ -45,6 +47,13 @@ export function HomeLobby({
 
   return (
     <div className="lobby-shell">
+      {onBackToHub && (
+        <div className="lobby-back-row">
+          <button type="button" className="btn btn--ghost btn--sm" onClick={onBackToHub}>
+            ← Back to Shuffle
+          </button>
+        </div>
+      )}
       <header className="lobby-hero">
         <div className="suit-ribbon" aria-hidden="true">
           <span>♠</span>

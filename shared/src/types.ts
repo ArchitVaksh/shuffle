@@ -170,11 +170,16 @@ export interface BasicAck {
 
 export interface ClientToServerEvents {
   'room:create': (
-    payload: { name: string; totalGames?: number; fillWithBots?: boolean },
+    payload: {
+      name: string
+      totalGames?: number
+      fillWithBots?: boolean
+      authToken?: string
+    },
     ack: (res: JoinAck) => void,
   ) => void
   'room:join': (
-    payload: { roomCode: string; name: string; playerToken?: string },
+    payload: { roomCode: string; name: string; playerToken?: string; authToken?: string },
     ack: (res: JoinAck) => void,
   ) => void
   'room:leave': (ack?: (res: BasicAck) => void) => void
