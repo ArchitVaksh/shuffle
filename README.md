@@ -98,6 +98,18 @@ Open `http://localhost:5173` in your browser. Click **Play Now** for an instant 
 - `npm run build` — Build both client (`client/dist`) and server (`server/dist`)
 - `npm start` — Run the production server on `PORT` (defaults to `3001`, serving `client/dist`)
 
+## Deployment (Render)
+
+The app runs as a **single Node.js web service** where Express serves the built React app (`client/dist`) and handles Socket.IO connections on the same origin.
+
+- **Blueprint**: [render.yaml](render.yaml) configures the build (`npm --prefix client install --include=dev && npm --prefix server install --include=dev && npm run build`), start (`npm start`), and health check (`/api/health`).
+- **Environment variables**:
+  - `PORT` — Assigned automatically by the host (defaults to `3001` locally).
+  - `ALLOWED_ORIGIN` — Optional comma-separated origins for CORS (defaults to `true` when unset).
+- **Platform notes (Free tier)**:
+  - Active rooms are stored in memory, so server restarts or free-tier sleep (~15 min of inactivity) clear active rooms.
+  - Keep the service at **1 instance** (scaling horizontally requires a shared Socket.IO Redis adapter).
+
 ## Socket.IO Events
 
 - **Client → Server**: `room:create`, `room:join`, `room:leave`, `room:add_bot`, `room:remove_bot`, `room:fill_bots`, `room:swap_seat`, `room:update_settings`, `game:start`, `game:select_trump`, `game:play_card`, `game:next_game`, `game:rematch`, `chat:send`
