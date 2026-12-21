@@ -656,8 +656,24 @@ export class RoomManager {
     room.turnDeadline = null
     room.lastActivityAt = Date.now()
 
+    const caller = room.seats[room.trumpCallerSeat]!
+    this.addSystemMessage(
+      room,
+      previousWinnerTeam === null
+        ? `Game ${room.gameNumber}: ${caller.name} was chosen to pick trump.`
+        : `Game ${room.gameNumber}: ${caller.name} picks trump for the winning team.`,
+    )
+    this.dealInitialBatch(room)
+  }
+
+  private dealInitialBatch(room: RoomRecord): void {
+    this.clearTimers(room)
+    room.trumpSuit = null
+    room.currentTurnSeat = null
+    room.turnDeadline = null
+    room.lastActivityAt = Date.now()
+
     const deck = shuffleDeck(createDeck(), this.rng)
-    // Deal initial 5 cards to each player (starting from trump caller)
     for (let i = 0; i < 4; i++) {
       const seatIdx = ((room.trumpCallerSeat + i) % 4) as SeatIndex
       const player = room.seats[seatIdx]
@@ -677,14 +693,6 @@ export class RoomManager {
       durationMs: dealMs,
     }
     room.phase = 'dealing_initial'
-
-    const caller = room.seats[room.trumpCallerSeat]!
-    this.addSystemMessage(
-      room,
-      previousWinnerTeam === null
-        ? `Game ${room.gameNumber}: ${caller.name} was chosen to pick trump.`
-        : `Game ${room.gameNumber}: ${caller.name} picks trump for the winning team.`,
-    )
     this.broadcast(room)
 
     room.phaseTimer = setTimeout(() => {
@@ -714,10 +722,27 @@ export class RoomManager {
     }
 
     this.clearTimers(room)
+    room.lastActivityAt = Date.now()
+
+    // Check if every player will hold at least 1 card of the chosen trump suit
+    for (let i = 0; i < 4; i++) {
+      const seatIdx = ((room.trumpCallerSeat + i) % 4) as SeatIndex
+      const player = room.seats[seatIdx]!
+      const nextEight = room.remainingDeck.slice(i * 8, (i + 1) * 8)
+      const fullHand = [...player.hand, ...nextEight]
+      if (!fullHand.some((c) => c.suit === suit)) {
+        this.addSystemMessage(
+          room,
+          `${player.name} received no ${SUIT_SYMBOLS[suit]} ${SUIT_NAMES[suit]} — reshuffling cards.`,
+        )
+        this.dealInitialBatch(room)
+        return { ok: true }
+      }
+    }
+
     room.trumpSuit = suit
     room.currentTurnSeat = null
     room.turnDeadline = null
-    room.lastActivityAt = Date.now()
 
     const caller = room.seats[seat]!
     this.addSystemMessage(
@@ -863,8 +888,13 @@ export class RoomManager {
       room.currentTurnSeat = null
       room.turnDeadline = null
 
+      const clinchTarget = Math.floor(room.totalGames / 2) + 1
       const playedGames = room.gamesWon[0] + room.gamesWon[1]
-      if (playedGames >= room.totalGames) {
+      if (
+        room.gamesWon[0] >= clinchTarget ||
+        room.gamesWon[1] >= clinchTarget ||
+        playedGames >= room.totalGames
+      ) {
         room.phase = 'match_end'
         if (room.gamesWon[0] === room.gamesWon[1]) {
           room.matchTied = true

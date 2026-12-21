@@ -108,7 +108,16 @@ describe('RoomManager flow (5-4-4 deal, clean names, winning team picks trump)',
           latest.set(socketId, state)
         },
       },
-      { fastTimers: true, rng: () => 0.6 }, // floor(0.6 * 4) = seat 2
+      {
+        fastTimers: true,
+        rng: (() => {
+          let seed = 42
+          return () => {
+            seed = (seed * 1664525 + 1013904223) % 4294967296
+            return seed / 4294967296
+          }
+        })(),
+      },
     )
 
     const created = manager.createRoom({
@@ -141,17 +150,19 @@ describe('RoomManager flow (5-4-4 deal, clean names, winning team picks trump)',
     try {
       assert.equal(manager.startMatch('s0').ok, true)
       assert.equal(latest.get('s0')!.phase, 'dealing_initial')
-      assert.equal(latest.get('s0')!.trumpCallerSeat, 2) // rng 0.6 -> seat 2
+      const callerSeat = latest.get('s0')!.trumpCallerSeat
+      const callerSock = `s${callerSeat}`
+      const otherSock = `s${(callerSeat + 1) % 4}`
       assert.equal(latest.get('s0')!.dealBatch?.cardsPerPlayer, 5)
       assert.equal(latest.get('s0')!.dealBatch?.shuffle, true)
 
       await waitFor(() => latest.get('s0')!.phase === 'selecting_trump')
       assert.equal(latest.get('s0')!.hand.length, 5)
-      assert.equal(latest.get('s2')!.hand.length, 5)
+      assert.equal(latest.get(callerSock)!.hand.length, 5)
 
-      // Only seat 2 can pick trump
-      assert.equal(manager.selectTrump('s0', 'spades').ok, false)
-      assert.equal(manager.selectTrump('s2', 'hearts').ok, true)
+      // Only the chosen trump caller can pick trump
+      assert.equal(manager.selectTrump(otherSock, 'spades').ok, false)
+      assert.equal(manager.selectTrump(callerSock, 'hearts').ok, true)
 
       // Immediately in dealing_second (5 + 4 = 9)
       assert.equal(latest.get('s0')!.phase, 'dealing_second')
@@ -165,16 +176,16 @@ describe('RoomManager flow (5-4-4 deal, clean names, winning team picks trump)',
 
       // Then ready to play!
       await waitFor(() => latest.get('s0')!.phase === 'playing')
-      assert.equal(latest.get('s0')!.currentTurnSeat, 2)
+      assert.equal(latest.get('s0')!.currentTurnSeat, callerSeat)
       assert.equal(latest.get('s0')!.trumpSuit, 'hearts')
 
       // Out-of-turn play rejected
-      assert.equal(manager.playCard('s0', latest.get('s0')!.hand[0].id).ok, false)
+      assert.equal(manager.playCard(otherSock, latest.get(otherSock)!.hand[0].id).ok, false)
 
       // Legal play accepted
-      const s2Card = latest.get('s2')!.legalCardIds[0]
-      assert.equal(manager.playCard('s2', s2Card).ok, true)
-      assert.equal(latest.get('s3')!.currentTurnSeat, 3)
+      const callerCard = latest.get(callerSock)!.legalCardIds[0]
+      assert.equal(manager.playCard(callerSock, callerCard).ok, true)
+      assert.equal(latest.get(otherSock)!.currentTurnSeat, (callerSeat + 1) % 4)
 
       // Next game: winning team gets to pick trump
       manager.startGame(created.room, 1) // Team B (seats 1 & 3) won previous game
@@ -227,5 +238,106 @@ describe('ShuffleDB accounts, friends, and match logs', () => {
     assert.equal(logsA.length, 1)
     assert.equal(logsA[0].myTeam, 0)
     assert.equal(logsA[0].winnerTeam, 0)
+  })
+})
+
+describe('Reshuffle on missing trump & early majority match clinch', () => {
+  it('reshuffles when any player has 0 cards of the chosen trump suit', async () => {
+    const latest = new Map<string, ClientGameState>()
+    let rngCall = 0
+    const manager = new RoomManager(
+      {
+        sendToSocket(socketId, state) {
+          latest.set(socketId, state)
+        },
+      },
+      {
+        fastTimers: true,
+        rng: () => {
+          rngCall++
+          return rngCall === 1 ? 0 : 0.45 // deterministic caller = seat 0, varied shuffle on reshuffle
+        },
+      },
+    )
+
+    const { room } = manager.createRoom({ socketId: 's0', name: 'Alice', totalGames: 3 })
+    manager.joinRoom({ socketId: 's1', roomCode: room.code, name: 'Bob' })
+    manager.joinRoom({ socketId: 's2', roomCode: room.code, name: 'Cara' })
+    manager.joinRoom({ socketId: 's3', roomCode: room.code, name: 'Dan' })
+
+    manager.startMatch('s0')
+    await waitFor(() => latest.get('s0')!.phase === 'selecting_trump')
+
+    // Force seat 1's 5-card hand + remaining 8-card slice to have zero spades
+    const allCards = [
+      ...room.seats[0]!.hand,
+      ...room.seats[1]!.hand,
+      ...room.seats[2]!.hand,
+      ...room.seats[3]!.hand,
+      ...room.remainingDeck,
+    ]
+    const nonSpades = allCards.filter((card) => card.suit !== 'spades')
+    const spades = allCards.filter((card) => card.suit === 'spades')
+    // Give seat 1 only non-spades in initial 5 and slice [8..16) of remainingDeck
+    room.seats[1]!.hand = nonSpades.slice(0, 5)
+    const rest = [...nonSpades.slice(5), ...spades]
+    room.seats[0]!.hand = rest.splice(0, 5)
+    room.seats[2]!.hand = rest.splice(0, 5)
+    room.seats[3]!.hand = rest.splice(0, 5)
+    // remainingDeck: [0..8) for seat 0, [8..16) for seat 1 (all non-spades!)
+    const seat0Next = rest.splice(0, 8)
+    const seat1Next = nonSpades.slice(5, 13)
+    const remainingPool = rest.filter((card) => !seat1Next.some((x) => x.id === card.id))
+    room.remainingDeck = [...seat0Next, ...seat1Next, ...remainingPool]
+
+    const res = manager.selectTrump('s0', 'spades')
+    assert.equal(res.ok, true)
+    // Should immediately trigger reshuffle -> dealing_initial with trumpSuit cleared
+    assert.equal(room.phase, 'dealing_initial')
+    assert.equal(room.trumpSuit, null)
+
+    manager.leaveRoom('s0')
+    manager.leaveRoom('s1')
+    manager.leaveRoom('s2')
+    manager.leaveRoom('s3')
+  })
+
+  it('ends a 3-game match immediately when a team reaches 2 wins ((n+1)/2)', () => {
+    const latest = new Map<string, ClientGameState>()
+    const manager = new RoomManager(
+      {
+        sendToSocket(socketId, state) {
+          latest.set(socketId, state)
+        },
+      },
+      { fastTimers: true },
+    )
+
+    const { room } = manager.createRoom({
+      socketId: 's0',
+      name: 'Alice',
+      totalGames: 3,
+      fillWithBots: true,
+    })
+
+    // Simulate Team A winning 1 game already, and winning 7+ hands in game 2
+    room.gamesWon = [1, 0]
+    room.gameNumber = 2
+    room.trumpSuit = 'hearts'
+    room.handNumber = 13
+    room.handsWon = [8, 5]
+    room.phase = 'hand_end'
+
+    // Trigger private advanceAfterHand via type cast
+    ;(manager as unknown as { advanceAfterHand: (r: typeof room, w: 0) => void }).advanceAfterHand(
+      room,
+      0,
+    )
+
+    assert.equal(room.gamesWon[0], 2)
+    assert.equal(room.phase, 'match_end')
+    assert.equal(room.matchWinnerTeam, 0)
+
+    manager.leaveRoom('s0')
   })
 })
